@@ -1,6 +1,7 @@
 """Tests ohne Handy: python -m unittest -v test_handydrop"""
 import asyncio
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -133,6 +134,36 @@ class Geraet(unittest.TestCase):
         self.assertEqual(h.find_app({"com.x", "de.handydrop.app"}), "de.handydrop.app")
         self.assertEqual(h.find_app({"com.x", "de.handydrop.app.AB12"}), "de.handydrop.app.AB12")
         self.assertIsNone(h.find_app({"de.handydrop.apps"}))
+
+
+class Aufspielen(Base):
+    def setUp(self):
+        super().setUp()
+        old = h.CONFIG
+        h.CONFIG = self.dir / "config.json"
+        self.addCleanup(lambda: setattr(h, "CONFIG", old))
+
+    def signer(self, script):
+        p = self.dir / "signer.py"
+        p.write_text("import json,sys\nask=json.loads(input())\ndef say(x): print(json.dumps(x),flush=True)\n" + script)
+        return [sys.executable, str(p)]
+
+    def test_code_abfrage_und_merken(self):
+        cmd = self.signer("say({'status':'x'})\nsay({'ask':'code'})\n"
+                          "ok=json.loads(input())=='123' and ask['password']=='geheim'\nsay({'done':True} if ok else {'error':'falsch'})")
+        seen = []
+        h.run_signer("U", "a@b.c", "geheim", lambda q: "123", seen.append, cmd)
+        self.assertEqual(seen, ["x"])
+        self.assertEqual({k: h.load()[k] for k in ("udid", "email")}, {"udid": "U", "email": "a@b.c"})
+        self.assertNotIn("geheim", h.CONFIG.read_text())
+        self.assertFalse(h.renew_due())
+        self.assertTrue(h.renew_due(time.time() + 6 * 86400))
+
+    def test_fehler_und_absturz(self):
+        for script in ("say({'error':'nein'})", "sys.exit(1)"):
+            with self.assertRaises(h.Stop):
+                h.run_signer("U", "a", "", None, print, self.signer(script))
+        self.assertFalse(h.renew_due(), "ohne Anmeldung nie erneuern")
 
 
 class Senden(Base):

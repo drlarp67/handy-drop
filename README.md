@@ -27,11 +27,15 @@ Windows darf per Kabel nicht direkt in die Fotos-App schreiben. Deshalb gibt es 
 (`ios/App.swift`): Der PC schickt die Dateien in ihren Ordner, und sie legt beim Öffnen alles in Fotos.
 iCloud-Fotos kann dabei anbleiben.
 
-1. `Handy-Drop.ipa` aus dem Branch `app` mit [iloader](https://github.com/nab138/iloader) aufs iPhone spielen.
+1. In Handy-Drop auf **iPhone einrichten** klicken, mit der eigenen Apple-ID anmelden, **Aufspielen**.
 2. Am iPhone den Entwicklermodus einschalten und unter „VPN und Geräteverwaltung“ der eigenen Apple-ID vertrauen.
 3. Handy-Drop am iPhone öffnen und den Zugriff auf Fotos erlauben.
 
-Mit kostenloser Apple-ID läuft die App nach 7 Tagen ab, dann Schritt 1 wiederholen.
+Mit kostenloser Apple-ID läuft die App nach 7 Tagen ab. Ist sie älter als 5 Tage, erneuert Handy-Drop sie beim
+nächsten Senden selbst. Das Passwort liegt im Windows-Passwortspeicher. Das Aufspielen macht `signer.exe`
+(`signer/`, nutzt [isideload](https://github.com/nab138/isideload), die Bibliothek von iloader).
+
+`Handy-Drop.ipa` (Branch `app`) und `signer.exe` (Branch `signer`) gehören neben `Handy-Drop.bat`.
 GitHub Actions baut die App und testet sie im Simulator (`ios/build.sh`, `ios/test.sh`).
 
 ## Tempo

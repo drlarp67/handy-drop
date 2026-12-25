@@ -21,6 +21,9 @@ APP = "de.handydrop.app"
 REMOTE_DIR = "/Documents/Handy-Drop"
 REMOTE_PART = "/Documents/handydrop.part"  # ausserhalb des Ordners: halbe Dateien werden nie importiert
 CONFIG = Path(__file__).with_name("config.json")
+IPA = Path(__file__).with_name("Handy-Drop.ipa")
+SIGNER = Path(__file__).with_name("signer.exe")
+RENEW_AFTER = 5 * 86400  # eine kostenlose Apple-ID haelt 7 Tage, zwei Tage Luft
 # Die UDID beginnt mit der Chip-Nummer; 8140 = A18 (iPhone-16-Reihe).
 # So wird jedes andere Handy aussortiert, ohne es anzusprechen.
 A18_PREFIX = "00008140"
@@ -182,6 +185,58 @@ class NotReady(Exception):
     """iPhone fehlt oder ist noch nicht bereit; spaeter nochmal versuchen."""
 
 
+class Stop(Exception):
+    """Aufspielen hat nicht geklappt; nicht von allein wiederholen, sonst sperrt Apple das Konto."""
+
+
+def load():
+    try:
+        return json.loads(CONFIG.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save(**new):
+    CONFIG.write_text(json.dumps(load() | new))
+
+
+def renew_due(now=None):
+    c = load()
+    return bool(c.get("email")) and (now or time.time()) - c.get("installed", 0) > RENEW_AFTER
+
+
+def run_signer(udid, email, password, ask, status, command=None):
+    """Spielt die App auf. ask(frage) liefert die Antwort aus dem Fenster (None = abbrechen)."""
+    if command is None:
+        if not (SIGNER.exists() and IPA.exists()):
+            raise Stop("signer.exe oder Handy-Drop.ipa fehlt im Programmordner")
+        command = [str(SIGNER)]
+    p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                         text=True, encoding="utf-8", creationflags=NO_WINDOW)
+
+    def send(value):
+        p.stdin.write(json.dumps(value) + "\n")
+        p.stdin.flush()
+
+    with p:
+        send({"udid": udid, "email": email, "password": password, "ipa": str(IPA)})
+        for line in p.stdout:
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            if "ask" in m:
+                send(ask(m))
+            elif "status" in m:
+                status(m["status"])
+            elif "error" in m:
+                raise Stop(m["error"])
+            elif m.get("done"):
+                save(udid=udid, email=email, installed=time.time())
+                return
+    raise Stop("Der Helfer wurde unerwartet beendet")
+
+
 def find_app(ids):
     """Beim Aufspielen haengen Programme wie iloader oft die Team-ID an die Kennung an."""
     return next((i for i in sorted(ids) if i == APP or i.startswith(APP + ".")), None)
@@ -198,14 +253,13 @@ def pick_serial(devices, saved, declined=()):
     return found[0] if found else None
 
 
-async def open_iphone(confirm, declined):
+async def connect_iphone(confirm, declined):
+    """Verbindet nur mit dem iPhone 16 und fragt beim ersten Mal nach."""
     from pymobiledevice3 import exceptions as ex
     from pymobiledevice3.lockdown import create_using_usbmux
-    from pymobiledevice3.services.house_arrest import HouseArrestService
-    from pymobiledevice3.services.installation_proxy import InstallationProxyService
     from pymobiledevice3.usbmux import list_devices
 
-    saved = json.loads(CONFIG.read_text())["udid"] if CONFIG.exists() else None
+    saved = load().get("udid")
     serial = pick_serial(await list_devices(), saved, declined)
     if serial is None:
         raise NotReady("Warte auf dein iPhone 16: Kabel anstecken")
@@ -218,19 +272,35 @@ async def open_iphone(confirm, declined):
         raise NotReady("iPhone bitte entsperren")
     except (ex.UserDeniedPairingError, ex.PairingDialogResponsePendingError, ex.NotPairedError):
         raise NotReady("Tippe auf dem iPhone auf „Vertrauen“")
+    if lockdown.product_type not in IPHONE16:
+        await lockdown.close()
+        declined.add(serial)
+        raise NotReady("Das ist kein iPhone 16, ich ignoriere es")
+    save(udid=serial)
+    return lockdown, serial
+
+
+async def installed_app(lockdown):
+    from pymobiledevice3.services.installation_proxy import InstallationProxyService
+    proxy = InstallationProxyService(lockdown)
     try:
-        if lockdown.product_type not in IPHONE16:
-            declined.add(serial)
-            raise NotReady("Das ist kein iPhone 16, ich ignoriere es")
-        proxy = InstallationProxyService(lockdown)
-        try:
-            app = find_app(await proxy.get_apps("User"))
-        finally:
-            await proxy.close()
+        return find_app(await proxy.get_apps("User"))
+    finally:
+        await proxy.close()
+
+
+async def open_iphone(confirm, declined, renew=None):
+    """renew(udid) spielt die App neu auf, wenn sie fehlt oder bald ablaeuft."""
+    from pymobiledevice3.services.house_arrest import HouseArrestService
+    lockdown, serial = await connect_iphone(confirm, declined)
+    try:
+        app = await installed_app(lockdown)
+        if renew and load().get("email") and (app is None or renew_due()):
+            await asyncio.to_thread(renew, serial)
+            app = await installed_app(lockdown)
         if app is None:
-            raise NotReady("Die Handy-Drop-App fehlt auf dem iPhone. Klick oben auf „iPhone einrichten“.")
+            raise NotReady("Die App fehlt auf dem iPhone. Klick oben auf „iPhone einrichten“.")
         afc = await HouseArrestService.create(lockdown, app, documents_only=True)
-        CONFIG.write_text(json.dumps({"udid": serial}))
         if not await afc.exists(REMOTE_DIR):
             await afc.makedirs(REMOTE_DIR)
         return lockdown, afc
