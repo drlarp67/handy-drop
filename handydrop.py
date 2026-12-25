@@ -1,7 +1,7 @@
 """Handy-Drop: Fotos/Videos ins Fenster ziehen -> per USB-Kabel aufs iPhone 16.
 
-Ablauf: Datei -> (falls noetig) iPhone-taugliches Format -> VLC-Ordner "Handy-Drop"
-auf dem iPhone. Von dort sichert eine Kurzbefehle-Automation alles in die Fotos-App.
+Ablauf: Datei -> (falls noetig) iPhone-taugliches Format -> Ordner der Handy-Drop-App
+auf dem iPhone. Die App (ios/App.swift) legt alles in Fotos und leert den Ordner.
 """
 import asyncio
 import atexit
@@ -12,11 +12,12 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-VLC = "org.videolan.vlc-ios"
+APP = "de.handydrop.app"
 REMOTE_DIR = "/Documents/Handy-Drop"
 REMOTE_PART = "/Documents/handydrop.part"  # ausserhalb des Ordners: halbe Dateien werden nie importiert
 CONFIG = Path(__file__).with_name("config.json")
@@ -181,6 +182,11 @@ class NotReady(Exception):
     """iPhone fehlt oder ist noch nicht bereit; spaeter nochmal versuchen."""
 
 
+def find_app(ids):
+    """Beim Aufspielen haengen Programme wie iloader oft die Team-ID an die Kennung an."""
+    return next((i for i in sorted(ids) if i == APP or i.startswith(APP + ".")), None)
+
+
 def pick_serial(devices, saved, declined=()):
     """Waehlt nur das gemerkte iPhone 16 bzw. beim ersten Mal den einzigen A18-Kandidaten."""
     usb = [d.serial for d in devices if d.is_usb]
@@ -196,6 +202,7 @@ async def open_iphone(confirm, declined):
     from pymobiledevice3 import exceptions as ex
     from pymobiledevice3.lockdown import create_using_usbmux
     from pymobiledevice3.services.house_arrest import HouseArrestService
+    from pymobiledevice3.services.installation_proxy import InstallationProxyService
     from pymobiledevice3.usbmux import list_devices
 
     saved = json.loads(CONFIG.read_text())["udid"] if CONFIG.exists() else None
@@ -215,10 +222,14 @@ async def open_iphone(confirm, declined):
         if lockdown.product_type not in IPHONE16:
             declined.add(serial)
             raise NotReady("Das ist kein iPhone 16, ich ignoriere es")
+        proxy = InstallationProxyService(lockdown)
         try:
-            afc = await HouseArrestService.create(lockdown, VLC, documents_only=True)
-        except ex.AppNotInstalledError:
-            raise NotReady("Installiere erst VLC aus dem App Store auf dem iPhone")
+            app = find_app(await proxy.get_apps("User"))
+        finally:
+            await proxy.close()
+        if app is None:
+            raise NotReady("Die Handy-Drop-App fehlt auf dem iPhone. Klick oben auf „iPhone einrichten“.")
+        afc = await HouseArrestService.create(lockdown, app, documents_only=True)
         CONFIG.write_text(json.dumps({"udid": serial}))
         if not await afc.exists(REMOTE_DIR):
             await afc.makedirs(REMOTE_DIR)
@@ -246,6 +257,15 @@ async def push(afc, path, progress):
     while await afc.exists(target):
         target, n = f"{REMOTE_DIR}/{path.stem} ({n}){path.suffix}", n + 1
     await afc.rename(REMOTE_PART, target)
+    return target
+
+
+async def close(session):
+    for part in reversed(session):
+        try:
+            await part.close()
+        except Exception:
+            pass
 
 
 # ---------- Ablauf im Hintergrund ----------
@@ -282,13 +302,27 @@ class Worker:
             except Exception as e:
                 self.report(job, str(e) or type(e).__name__, None, True)
 
+    async def _imported(self, afc, sent):
+        """Die App leert den Ordner: was dort weg ist, liegt in Fotos."""
+        left = set(await afc.listdir(REMOTE_DIR))
+        for target in [t for t in sent if t.rpartition("/")[2] not in left]:
+            self.report(sent.pop(target), "In Fotos", 1, True)
+
     async def _send(self):
-        session, declined = None, set()
+        session, declined, sent, checked = None, set(), {}, 0.0
         while True:
             try:  # abfragen statt blockieren, sonst haengt das Programm beim Beenden
                 job = self.outbox.get_nowait()
             except queue.Empty:
                 await asyncio.sleep(0.1)
+                if session and sent and time.monotonic() - checked > min(1, self.retry):
+                    try:
+                        await self._imported(session[1], sent)
+                    except Exception:  # Kabel raus: einmal gesendet bleibt gesendet
+                        await close(session)
+                        session = None
+                        sent.clear()
+                    checked = time.monotonic()
                 continue
             failures = 0
             while True:
@@ -296,7 +330,8 @@ class Worker:
                     if session is None:
                         session = await self.connect(self.confirm, declined)
                     self.status("iPhone 16 verbunden")
-                    await push(session[1], job.ready, lambda f: self.report(job, "Sende", f, False))
+                    target = await push(session[1], job.ready, lambda f: self.report(job, "Sende", f, False))
+                    sent[target] = job
                     self.report(job, "Fertig", 1, True)
                     break
                 except NotReady as e:
@@ -304,11 +339,8 @@ class Worker:
                 except Exception as e:
                     was_connected, session = session, None
                     if was_connected:
-                        for part in reversed(was_connected):
-                            try:
-                                await part.close()
-                            except Exception:
-                                pass
+                        await close(was_connected)
+                        sent.clear()
                         failures += 1
                     self.status("Verbindung weg, ich versuch's gleich nochmal")
                     if failures >= 3:
@@ -318,4 +350,4 @@ class Worker:
             if job.ready != job.source:
                 job.ready.unlink(missing_ok=True)
             if self.outbox.empty() and self.todo.empty() and session:
-                self.status("Alles drüben. Kabel abziehen, dann landet's in Fotos.")
+                self.status("Alles drüben.")

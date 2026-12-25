@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 
 from PySide6.QtCore import QEasingCurve, QObject, QRectF, QRunnable, Qt, QThreadPool, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
@@ -38,13 +39,12 @@ QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::su
 """
 
 SETUP = [
-    ("VLC installieren", "Lade VLC kostenlos aus dem App Store auf dein iPhone 16."),
-    ("Einmal etwas senden", "iPhone anstecken, entsperren, auf „Vertrauen“ tippen und ein kurzes Video hier reinziehen."),
-    ("Automation anlegen", "Kurzbefehle → Automation → Neu → Ladegerät → „Ist getrennt“ → Sofort ausführen."),
-    ("Aktionen hinzufügen", "„Ordnerinhalt abrufen“ (Auf meinem iPhone → VLC → Handy-Drop), dann „Mit jedem "
-                            "wiederholen“ und darin „In Fotoalbum sichern“."),
-    ("Aufräumen lassen", "Wenn der Test in Fotos auftaucht: am Ende „Dateien löschen“ mit dem Ordnerinhalt "
-                         "ergänzen und die Bestätigung ausschalten."),
+    ("App aufs iPhone spielen", "iPhone anstecken, „iloader“ am PC öffnen, mit deiner Apple-ID anmelden und "
+                                "Handy-Drop.ipa auswählen."),
+    ("App erlauben", "Am iPhone: Einstellungen → Datenschutz & Sicherheit → Entwicklermodus einschalten. Danach unter "
+                     "Allgemein → VPN und Geräteverwaltung deiner Apple-ID vertrauen."),
+    ("Einmal öffnen", "Handy-Drop am iPhone öffnen und den Zugriff auf Fotos erlauben. Fertig."),
+    ("Alle 7 Tage", "Mit kostenloser Apple-ID läuft die App nach 7 Tagen ab. Dann Schritt 1 wiederholen."),
 ]
 
 
@@ -206,7 +206,8 @@ class Elided(QLabel):
 class Row(QFrame):
     def __init__(self, job, retry):
         super().__init__(objectName="row")
-        self.sent, self.finished, self.failed = 0.0, False, False
+        self.job, self.start, self.speed = job, None, ""
+        self.sent, self.finished, self.failed, self.in_photos = 0.0, False, False, False
         self.thumb = QLabel(alignment=Qt.AlignCenter)
         self.thumb.setFixedSize(48, 48)
         self.thumb.setStyleSheet(f"background: {LINE}; border-radius: 8px;")
@@ -235,12 +236,17 @@ class Row(QFrame):
     def show_state(self, text, part, finished):
         self.finished, self.failed = finished, finished and part is None
         sending = text == "Sende"
+        self.in_photos = text == "In Fotos"
         self.sent = 1.0 if finished else part if sending else 0.0
         color = BAD if self.failed else GOOD if finished else DIM
+        if sending:
+            self.measure(part)
+        elif not finished:
+            self.start, self.speed = None, ""
         if finished and not self.failed:
-            text = "Auf dem iPhone"
+            text = ("In Fotos" if self.in_photos else "Auf dem iPhone") + self.speed
         elif part and not finished:
-            text = f"{text}  {part:.0%}"
+            text = f"{text}  {part:.0%}{self.speed}"
         if len(text) > 60:
             self.state.setToolTip(text)
             text = text[:59] + "…"
@@ -248,6 +254,14 @@ class Row(QFrame):
         self.state.setStyleSheet(f"color: {color};")
         self.bar.set(1.0 if finished else part or 0.0, color if finished else BLUE if sending else DIM)
         self.again.setVisible(self.failed)
+
+    def measure(self, part):
+        now = time.monotonic()
+        if self.start is None or part < self.start[1]:  # neuer Anlauf nach Abbruch
+            self.start, self.speed = (now, part, self.job.ready.stat().st_size), ""
+        began, first, size = self.start
+        if now - began > 0.5:  # bei winzigen Dateien waere der Wert geraten
+            self.speed = f"  ·  {(part - first) * size / (now - began) / 1e6:.0f} MB/s"
 
     def set_thumb(self, image):
         pix = QPixmap(96, 96)
@@ -449,9 +463,12 @@ class Window(QWidget):
             self.hero.show_state("Fotos und Videos\nhier reinziehen", "oder klicken und auswählen", 0)
         elif all(r.finished for r in rows):
             if sent:
-                title = f"{sent} von {len(rows)} drüben" if failed else "Alles drüben"
-                self.hero.show_state(title, "Zieh das Kabel ab, dann sichert dein iPhone alles in Fotos.",
-                                     sent / len(rows), not failed)
+                saved = sum(r.in_photos for r in rows)
+                where = "in Fotos" if saved == sent else "drüben"
+                title = f"{sent} von {len(rows)} {where}" if failed else f"Alles {where}"
+                hint = ("Du kannst das Kabel abziehen." if saved == sent
+                        else "Öffne Handy-Drop am iPhone, dann landet alles in Fotos.")
+                self.hero.show_state(title, hint, sent / len(rows), not failed)
             else:
                 self.hero.show_state("Das hat nicht geklappt", "Der Grund steht unten bei der Datei.", 0)
         else:

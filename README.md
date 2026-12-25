@@ -7,7 +7,7 @@ Fotos und Videos am Windows-PC ins Fenster ziehen, per USB-C-Kabel landen sie au
 - **Automatisch passendes Format:** Was das iPhone schon kann, geht unverändert rüber. MKV wird nach Möglichkeit
   nur umgepackt, WebM, AVI und Ähnliches werden zu HEVC umgewandelt (mit der Grafikkarte, wenn möglich).
 - **Nur dein iPhone:** Beim ersten Mal wird gefragt und das Gerät gemerkt. Andere Handys werden nicht angesprochen.
-- **Kabel raus?** Die Übertragung wird wiederholt, halbe Dateien landen nie in Fotos.
+- **Kabel raus?** Die Übertragung wird wiederholt, halbe Dateien tauchen nie im Ordner auf.
 
 > **Stand:** Mit simuliertem iPhone getestet. Der Test mit einem echten iPhone 16 steht noch aus.
 
@@ -21,18 +21,18 @@ winget install Gyan.FFmpeg
 
 Dann `Handy-Drop.bat` doppelklicken. Beim ersten Start richtet sich alles selbst ein.
 
-## iPhone einmalig einrichten
+## iPhone einrichten
 
-Windows kann per Kabel nicht direkt in die Fotos-App schreiben. Die Dateien landen deshalb kurz im VLC-Ordner,
-und eine Automation sichert sie in Fotos, sobald du das Kabel abziehst.
+Windows darf per Kabel nicht direkt in die Fotos-App schreiben. Deshalb gibt es eine kleine eigene iPhone-App
+(`ios/App.swift`): Der PC schickt die Dateien in ihren Ordner, und sie legt beim Öffnen alles in Fotos.
+iCloud-Fotos kann dabei anbleiben.
 
-1. **VLC** aus dem App Store installieren.
-2. iPhone anstecken, entsperren, auf „Vertrauen“ tippen und ein kurzes Video senden.
-3. Kurzbefehle → Automation → Neu → **Ladegerät** → „Ist getrennt“ → **Sofort ausführen**.
-4. Aktionen: **Ordnerinhalt abrufen** (Auf meinem iPhone → VLC → Handy-Drop), dann **Mit jedem wiederholen**
-   und darin **In Fotoalbum sichern**.
-5. Wenn das Video in Fotos auftaucht: am Ende **Dateien löschen** mit dem Ordnerinhalt ergänzen und
-   „Vor dem Löschen bestätigen“ ausschalten.
+1. `Handy-Drop.ipa` aus dem Branch `app` mit [iloader](https://github.com/nab138/iloader) aufs iPhone spielen.
+2. Am iPhone den Entwicklermodus einschalten und unter „VPN und Geräteverwaltung“ der eigenen Apple-ID vertrauen.
+3. Handy-Drop am iPhone öffnen und den Zugriff auf Fotos erlauben.
+
+Mit kostenloser Apple-ID läuft die App nach 7 Tagen ab, dann Schritt 1 wiederholen.
+GitHub Actions baut die App und testet sie im Simulator (`ios/build.sh`, `ios/test.sh`).
 
 ## Tempo
 

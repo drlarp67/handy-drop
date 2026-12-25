@@ -3,3 +3,4 @@ __pycache__/
 shots/
 # enthaelt die Geraete-ID des gekoppelten iPhones
 config.json
+ios/build/

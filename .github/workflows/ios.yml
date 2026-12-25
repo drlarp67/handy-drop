@@ -1,0 +1,29 @@
+name: iPhone-App
+on:
+  push:
+    branches: [main]
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bauen und im Simulator testen
+        run: |
+          set -o pipefail
+          { bash ios/build.sh iphoneos && bash ios/build.sh iphonesimulator && bash ios/test.sh; } 2>&1 | tee build.log
+      - name: Ergebnis in den Branch "app" legen
+        if: always()
+        run: |
+          mkdir -p out/Payload && cp build.log out/
+          cp ios/build/screenshot.png out/ 2>/dev/null || true
+          if [ "${{ job.status }}" = success ]; then
+            cp -R ios/build/iphoneos/HandyDrop.app out/Payload/ && (cd out && zip -qry Handy-Drop.ipa Payload)
+          fi
+          rm -rf out/Payload && cd out && echo "${{ job.status }} ${{ github.sha }}" > status.txt
+          git init -q -b app && git add . && git -c user.name=github-actions -c user.email=actions@github.com commit -qm "App aus ${{ github.sha }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" app

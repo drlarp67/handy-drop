@@ -24,6 +24,7 @@ class FakeAfc:
     async def exists(self, name): return name in self.files
     async def stat(self, name): return {"st_size": len(self.files[name])}
     async def rename(self, a, b): self.files[b] = self.files.pop(a)
+    async def listdir(self, folder): return [n.rpartition("/")[2] for n in self.files if n.startswith(folder + "/")]
 
     async def fwrite(self, handle, data):
         if self.break_once:
@@ -128,6 +129,12 @@ class Geraet(unittest.TestCase):
             h.pick_serial([mine, NS(serial="00008140-0000DDDD", is_usb=True)], None)
 
 
+    def test_findet_app_auch_mit_team_kennung(self):
+        self.assertEqual(h.find_app({"com.x", "de.handydrop.app"}), "de.handydrop.app")
+        self.assertEqual(h.find_app({"com.x", "de.handydrop.app.AB12"}), "de.handydrop.app.AB12")
+        self.assertIsNone(h.find_app({"de.handydrop.apps"}))
+
+
 class Senden(Base):
     def run_worker(self, afc, files, connect_errors=0):
         events, left = [], [connect_errors]
@@ -158,6 +165,29 @@ class Senden(Base):
         self.assertEqual(afc.files, {h.REMOTE_DIR + "/x.png": a.read_bytes(),
                                      h.REMOTE_DIR + "/x (1).png": b.read_bytes()})
         self.assertTrue(a.exists() and b.exists())
+
+    def test_meldet_wenn_app_in_fotos_gesichert_hat(self):
+        a, b = self.dir / "a.png", self.dir / "b.png"
+        a.write_bytes(b"1")
+        b.write_bytes(b"2")
+        afc, events = FakeAfc(), []
+
+        async def connect(confirm, declined): return NS(close=afc.close), afc
+        w = h.Worker(lambda *e: events.append((e[0].source.name, e[1])), lambda t: None, None, connect, retry=0.05)
+        w.todo.put(h.Job(a))
+        w.todo.put(h.Job(b))
+        w.start()
+
+        def wait(event):
+            end = time.time() + 10
+            while event not in events and time.time() < end:
+                time.sleep(0.02)
+            self.assertIn(event, events)
+        wait(("b.png", "Fertig"))
+        del afc.files[h.REMOTE_DIR + "/a.png"]  # so sieht es aus, wenn die App a gesichert hat
+        wait(("a.png", "In Fotos"))
+        time.sleep(0.3)
+        self.assertNotIn(("b.png", "In Fotos"), events)
 
     def test_schlechte_datei_blockiert_nicht(self):
         bad, good = self.dir / "a.txt", self.dir / "b.png"
