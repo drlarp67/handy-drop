@@ -1,0 +1,8 @@
+build/iphoneos/HandyDrop.app/Info.plist: OK
+build/iphonesimulator/HandyDrop.app/Info.plist: OK
+build/iphonesimulator/HandyDrop.app: replacing existing signature
+de.handydrop.app: 5105
+Detected file type 'PNG' from extension
+Wrote screenshot to: build/screenshot.png
+Uebrig: kaputt.mp4
+Neu in Fotos: 6, erwartet: 6
