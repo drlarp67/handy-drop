@@ -18,7 +18,7 @@ jobs:
       - name: Bauen und kurz starten
         run: |
           set -o pipefail
-          { cd signer && cargo build --release && echo '{}' | ./target/release/signer.exe | tee antwort.txt && grep -q "Apple-ID fehlt" antwort.txt; } 2>&1 | tee ../signer.log
+          { cd signer && cargo build --release && echo '{}' | ./target/release/signer.exe | tee antwort.txt && grep -q "Apple-ID fehlt" antwort.txt; } 2>&1 | tee signer.log
       - name: Ergebnis in den Branch "signer" legen
         if: always()
         run: |
