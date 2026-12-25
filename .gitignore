@@ -1,0 +1,5 @@
+.venv/
+__pycache__/
+shots/
+# enthaelt die Geraete-ID des gekoppelten iPhones
+config.json
