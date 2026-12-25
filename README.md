@@ -110,4 +110,9 @@ Tests am PC, ohne iPhone:
 
 GitHub Actions baut die iPhone-App bei jeder Änderung in `ios/` und legt sie in den Branch `app`.
 
+## Lizenz
+
+[GPL-3.0](LICENSE): Du darfst den Code benutzen, ändern und weitergeben. Gibst du ihn weiter, auch verändert, muss
+der Quellcode wieder unter derselben Lizenz dabei sein.
+
 Handy-Drop ist ein privates Projekt und hat nichts mit Apple zu tun.
