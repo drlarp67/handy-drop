@@ -139,9 +139,9 @@ class Geraet(unittest.TestCase):
 class Aufspielen(Base):
     def setUp(self):
         super().setUp()
-        old = h.CONFIG
-        h.CONFIG = self.dir / "config.json"
-        self.addCleanup(lambda: setattr(h, "CONFIG", old))
+        for name in ("CONFIG", "ERROR_LOG"):
+            self.addCleanup(setattr, h, name, getattr(h, name))
+            setattr(h, name, self.dir / name)
 
     def signer(self, script):
         p = self.dir / "signer.py"
@@ -158,6 +158,13 @@ class Aufspielen(Base):
         self.assertNotIn("geheim", h.CONFIG.read_text())
         self.assertFalse(h.renew_due())
         self.assertTrue(h.renew_due(time.time() + 6 * 86400))
+
+    def test_fehler_sind_lesbar(self):
+        report = " ● Failed to log in\n ├ C:\\x\\a.rs:1\n │\n ● {}\n ╰ C:\\x\\b.rs:2\n"
+        self.assertIn("Passwort liegt das nicht", h.explain(report.format("Auth error -29004: mismatch")))
+        self.assertIn("stimmt nicht", h.explain(report.format("Auth error -20101: x")))
+        self.assertEqual(h.explain(report.format("Etwas anderes")), "Etwas anderes")
+        self.assertEqual(h.explain("Apple-ID fehlt"), "Apple-ID fehlt")
 
     def test_fehler_und_absturz(self):
         for script in ("say({'error':'nein'})", "sys.exit(1)"):

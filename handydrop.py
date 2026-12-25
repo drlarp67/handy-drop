@@ -23,6 +23,7 @@ REMOTE_PART = "/Documents/handydrop.part"  # ausserhalb des Ordners: halbe Datei
 CONFIG = Path(__file__).with_name("config.json")
 IPA = Path(__file__).with_name("Handy-Drop.ipa")
 SIGNER = Path(__file__).with_name("signer.exe")
+ERROR_LOG = Path(__file__).with_name("letzter-fehler.txt")
 RENEW_AFTER = 5 * 86400  # eine kostenlose Apple-ID haelt 7 Tage, zwei Tage Luft
 # Die UDID beginnt mit der Chip-Nummer; 8140 = A18 (iPhone-16-Reihe).
 # So wird jedes andere Handy aussortiert, ohne es anzusprechen.
@@ -205,6 +206,17 @@ def renew_due(now=None):
     return bool(c.get("email")) and (now or time.time()) - c.get("installed", 0) > RENEW_AFTER
 
 
+def explain(error):
+    """Macht aus dem technischen Fehlerbericht einen lesbaren Satz; der ganze steht in letzter-fehler.txt."""
+    if "-29004" in error:
+        return ("Apple lehnt die Anmeldung gerade ab (Fehler -29004). An deinem Passwort liegt das nicht. "
+                "Warte ein paar Minuten und versuch es nochmal.")
+    if "-20101" in error or "-22406" in error:
+        return "Apple-ID oder Passwort stimmt nicht."
+    points = [line.strip(" ●") for line in error.splitlines() if line.strip().startswith("●")]
+    return points[-1] if points else error
+
+
 def run_signer(udid, email, password, ask, status, command=None):
     """Spielt die App auf. ask(frage) liefert die Antwort aus dem Fenster (None = abbrechen)."""
     if command is None:
@@ -230,7 +242,8 @@ def run_signer(udid, email, password, ask, status, command=None):
             elif "status" in m:
                 status(m["status"])
             elif "error" in m:
-                raise Stop(m["error"])
+                ERROR_LOG.write_text(m["error"], encoding="utf-8")
+                raise Stop(explain(m["error"]))
             elif m.get("done"):
                 save(udid=udid, email=email, installed=time.time())
                 return

@@ -15,6 +15,14 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            signer/target
+          key: signer-${{ hashFiles('signer/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: signer-
       - name: Bauen und kurz starten
         run: |
           set -o pipefail

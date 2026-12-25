@@ -2,11 +2,14 @@
 //! Spricht zeilenweise JSON ueber stdin/stdout, damit das Passwort nie in der Befehlszeile steht.
 use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdConnection};
 use isideload::{
-    anisette::remote_v3::RemoteV3AnisetteProvider,
+    anisette::remote_v3::{ANISETTE_STATE_KEY, RemoteV3AnisetteProvider},
     auth::apple_account::{AppleAccount, TwoFactorCallbackParams, TwoFactorCallbackResponse},
     dev::{certificates::DevelopmentCertificate, developer_session::DeveloperSession},
     sideload::{SideloaderBuilder, TeamSelection, builder::MaxCertsBehavior},
-    util::{callbacks::ExtensionsBehaviorCallbackBox, keyring_storage::KeyringStorage},
+    util::{
+        callbacks::ExtensionsBehaviorCallbackBox, keyring_storage::KeyringStorage,
+        storage::SideloadingStorage,
+    },
 };
 use serde_json::{Value, json};
 use std::{
@@ -16,6 +19,9 @@ use std::{
 };
 
 const SERVICE: &str = "handy-drop";
+/// Apple lehnt seit Dezember 2026 viele neue Geraete-Kennungen ab (-29004), bevor das Passwort
+/// ueberhaupt geprueft wird. Dann hilft nur eine frische Kennung.
+const IDENTITY_TRIES: u32 = 5;
 type Res<T> = Result<T, String>;
 
 fn say(value: Value) {
@@ -82,15 +88,32 @@ async fn run() -> Res<()> {
             })
         }
     };
-    let mut account = AppleAccount::builder(&email)
-        .anisette_provider(
-            RemoteV3AnisetteProvider::default_provider()
-                .map_err(text)?
-                .set_storage(Box::new(KeyringStorage::new(SERVICE.into()))),
-        )
-        .login(&password, two_factor)
-        .await
-        .map_err(|e| format!("Anmeldung bei Apple fehlgeschlagen: {e}"))?;
+    let mut identity = 1;
+    let mut account = loop {
+        let result = AppleAccount::builder(&email)
+            .anisette_provider(
+                RemoteV3AnisetteProvider::default_provider()
+                    .map_err(text)?
+                    .set_storage(Box::new(KeyringStorage::new(SERVICE.into()))),
+            )
+            .login(&password, &two_factor)
+            .await;
+        match result {
+            Ok(account) => break account,
+            Err(e) => {
+                let e = e.to_string();
+                if !e.contains("-29004") || identity == IDENTITY_TRIES {
+                    return Err(e);
+                }
+                identity += 1;
+                KeyringStorage::new(SERVICE.into())
+                    .delete(ANISETTE_STATE_KEY)
+                    .map_err(text)?;
+                say(json!({"status": format!("Apple lehnt die Kennung ab, neuer Versuch {identity} von {IDENTITY_TRIES}")}));
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+        }
+    };
     if !typed.is_empty() {
         entry.set_password(&typed).map_err(text)?;
     }
