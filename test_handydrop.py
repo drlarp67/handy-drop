@@ -90,6 +90,31 @@ class Video(Base):
         self.check_video(r)
         self.assertEqual(h.probe(r)["streams"][0]["pix_fmt"], "yuv420p10le")
 
+    def test_turbo_nur_wenn_es_sich_lohnt(self):
+        fhd = {"width": 1920, "height": 1080, "avg_frame_rate": "60/1"}
+        self.assertTrue(h.turbo_pays(fhd, 60, 375_000_000), "50 Mbit/s: Kabel braucht laenger als die Karte")
+        self.assertFalse(h.turbo_pays(fhd, 60, 150_000_000), "20 Mbit/s: Original ist schneller drueben")
+        self.assertFalse(h.turbo_pays(fhd, 5, 12_000_000), "kurzer Clip")
+        p = self.video("klein.mp4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac")
+        self.assertEqual(h.prepare(p, self.out, turbo=True), p)
+
+    def test_turbo_verkleinert_und_behaelt_drehung_und_ton(self):
+        if h.hw_encoder() != "hevc_nvenc":
+            self.skipTest("keine NVIDIA-Karte")
+        flat = self.video("flach.mp4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-r", "60", size="1920x1080")
+        p = self.dir / "hochkant.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-display_rotation", "90", "-i", str(flat), "-c", "copy", str(p)], check=True)
+        self.addCleanup(setattr, h, "turbo_pays", h.turbo_pays)
+        h.turbo_pays = lambda *_: True
+        out = h.prepare(p, self.out, turbo=True)
+        self.assertNotEqual(out, p)
+        self.check_video(out)
+        streams = h.probe(out)["streams"]
+        v = next(s for s in streams if s["codec_type"] == "video")
+        self.assertEqual((v["width"], v["height"], h.rate(v)), (1280, 720, 30))
+        self.assertEqual([s["rotation"] for s in v["side_data_list"] if "rotation" in s], [90])
+        self.assertEqual(sum(s["codec_type"] == "audio" for s in streams), 1)
+
     def test_kaputte_datei(self):
         p = self.dir / "a.mp4"
         p.write_bytes(b"quatsch")
@@ -162,8 +187,8 @@ class Senden(Base):
         afc = FakeAfc(break_once=True)
         done = self.run_worker(afc, [a, b], connect_errors=2)
         self.assertEqual([e[1] for e in done], ["Fertig", "Fertig"])
-        self.assertEqual(afc.files, {h.REMOTE_DIR + "/x.png": a.read_bytes(),
-                                     h.REMOTE_DIR + "/x (1).png": b.read_bytes()})
+        self.assertEqual(set(afc.files), {h.REMOTE_DIR + "/x.png", h.REMOTE_DIR + "/x (1).png"})
+        self.assertEqual(set(afc.files.values()), {a.read_bytes(), b.read_bytes()})
         self.assertTrue(a.exists() and b.exists())
 
     def test_meldet_wenn_app_in_fotos_gesichert_hat(self):
@@ -188,6 +213,35 @@ class Senden(Base):
         wait(("a.png", "In Fotos"))
         time.sleep(0.3)
         self.assertNotIn(("b.png", "In Fotos"), events)
+
+    def test_langes_video_haelt_fotos_nicht_auf(self):
+        slow, quick = self.dir / "a.png", self.dir / "b.png"
+        slow.write_bytes(b"1")
+        quick.write_bytes(b"2")
+        afc = FakeAfc()
+
+        def prepare(path, folder, progress, turbo):
+            end = time.time() + 5
+            while path == slow and h.REMOTE_DIR + "/b.png" not in afc.files and time.time() < end:
+                time.sleep(0.02)
+            return path
+        self.addCleanup(setattr, h, "prepare", h.prepare)
+        h.prepare = prepare
+        done = self.run_worker(afc, [slow, quick])
+        self.assertEqual([e[0].source for e in done], [quick, slow])
+
+    def test_viele_gleichnamige_gleichzeitig(self):
+        class Slow(FakeAfc):  # gibt an jeder Stelle ab wie das echte iPhone
+            async def exists(self, name): await asyncio.sleep(0.002); return await super().exists(name)
+            async def rename(self, a, b): await asyncio.sleep(0.002); await super().rename(a, b)
+        files = []
+        for i in range(12):
+            files.append(self.dir / str(i) / "x.png")
+            files[-1].parent.mkdir()
+            files[-1].write_bytes(bytes([i]) * 1000)
+        afc = Slow()
+        self.run_worker(afc, files)
+        self.assertEqual(sorted(afc.files.values()), sorted(f.read_bytes() for f in files))
 
     def test_schlechte_datei_blockiert_nicht(self):
         bad, good = self.dir / "a.txt", self.dir / "b.png"

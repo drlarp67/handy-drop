@@ -32,6 +32,7 @@ QPushButton {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 9px;
 QPushButton:hover {{ border-color: {BLUE}; }}
 QPushButton:focus {{ border: 1px solid {BLUE}; }}
 QPushButton:pressed {{ background: {LINE}; }}
+#turbo:checked {{ background: {BLUE}; color: {INK}; border-color: {BLUE}; }}
 #primary {{ background: {BLUE}; color: {INK}; border-color: {BLUE}; font-weight: 600; }}
 QPushButton:disabled {{ background: {LINE}; color: {DIM}; border-color: {LINE}; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; }}
@@ -206,7 +207,7 @@ class Elided(QLabel):
 class Row(QFrame):
     def __init__(self, job, retry):
         super().__init__(objectName="row")
-        self.job, self.start, self.speed = job, None, ""
+        self.job, self.start, self.speed, self.shrunk = job, None, "", ""
         self.sent, self.finished, self.failed, self.in_photos = 0.0, False, False, False
         self.thumb = QLabel(alignment=Qt.AlignCenter)
         self.thumb.setFixedSize(48, 48)
@@ -235,6 +236,8 @@ class Row(QFrame):
 
     def show_state(self, text, part, finished):
         self.finished, self.failed = finished, finished and part is None
+        if self.job.turbo and self.job.original > self.job.size + 1e6:
+            self.shrunk = f"  ·  Turbo: {self.job.original / 1e6:.0f} → {self.job.size / 1e6:.0f} MB"
         sending = text == "Sende"
         self.in_photos = text == "In Fotos"
         self.sent = 1.0 if finished else part if sending else 0.0
@@ -244,7 +247,7 @@ class Row(QFrame):
         elif not finished:
             self.start, self.speed = None, ""
         if finished and not self.failed:
-            text = ("In Fotos" if self.in_photos else "Auf dem iPhone") + self.speed
+            text = ("In Fotos" if self.in_photos else "Auf dem iPhone") + self.speed + self.shrunk
         elif part and not finished:
             text = f"{text}  {part:.0%}{self.speed}"
         if len(text) > 60:
@@ -258,7 +261,7 @@ class Row(QFrame):
     def measure(self, part):
         now = time.monotonic()
         if self.start is None or part < self.start[1]:  # neuer Anlauf nach Abbruch
-            self.start, self.speed = (now, part, self.job.ready.stat().st_size), ""
+            self.start, self.speed = (now, part, self.job.size), ""
         began, first, size = self.start
         if now - began > 0.5:  # bei winzigen Dateien waere der Wert geraten
             self.speed = f"  ·  {(part - first) * size / (now - began) / 1e6:.0f} MB/s"
@@ -370,6 +373,11 @@ class Window(QWidget):
         head = QHBoxLayout()
         head.addWidget(QLabel("Handy-Drop", objectName="brand"))
         head.addStretch()
+        self.turbo = QPushButton("Turbo", objectName="turbo", checkable=True, checked=bool(core.load().get("turbo")))
+        self.turbo.setToolTip("Große Videos werden vor dem Senden auf 720p mit 30 Bildern verkleinert.\n"
+                              "Viel schneller drüben, aber schlechtere Qualität. Das Original am PC bleibt, wie es ist.")
+        self.turbo.toggled.connect(self.set_turbo)
+        head.addWidget(self.turbo)
         head.addWidget(setup)
         self.hero = Hero()
         self.hero.clicked.connect(self.choose)
@@ -435,6 +443,10 @@ class Window(QWidget):
             return box.clickedButton() is yes
         return self.in_ui(ask)
 
+    def set_turbo(self, on):
+        core.save(turbo=on)
+        self.refresh()
+
     def choose(self):
         kinds = " ".join("*" + e for e in sorted(core.SUPPORTED))
         files, _ = QFileDialog.getOpenFileNames(self, "Fotos und Videos auswählen", "", f"Fotos und Videos ({kinds})")
@@ -442,7 +454,7 @@ class Window(QWidget):
 
     def add(self, paths):
         for path in core.expand(paths):
-            job = core.Job(path)
+            job = core.Job(path, self.turbo.isChecked())
             row = Row(job, lambda _=False, j=job: self.retry(j))
             self.rows[job] = row
             self.list.insertWidget(self.list.count() - 1, row)
@@ -479,7 +491,8 @@ class Window(QWidget):
         self.count.setText(f"{len(rows)} {'Datei' if len(rows) == 1 else 'Dateien'}"
                            + (f", {failed} nicht gesendet" if failed else ""))
         if not rows:
-            self.hero.show_state("Fotos und Videos\nhier reinziehen", "oder klicken und auswählen", 0)
+            self.hero.show_state("Fotos und Videos\nhier reinziehen", "Turbo: große Videos kommen kleiner an (720p)" if self.turbo.isChecked()
+                                 else "oder klicken und auswählen", 0)
         elif all(r.finished for r in rows):
             if sent:
                 saved = sum(r.in_photos for r in rows)

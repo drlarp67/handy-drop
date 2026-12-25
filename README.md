@@ -9,8 +9,6 @@ Fotos und Videos am Windows-PC ins Fenster ziehen, per USB-C-Kabel landen sie au
 - **Nur dein iPhone:** Beim ersten Mal wird gefragt und das Gerät gemerkt. Andere Handys werden nicht angesprochen.
 - **Kabel raus?** Die Übertragung wird wiederholt, halbe Dateien tauchen nie im Ordner auf.
 
-> **Stand:** Mit simuliertem iPhone getestet. Der Test mit einem echten iPhone 16 steht noch aus.
-
 ## Starten
 
 Du brauchst Windows, [Python 3.11+](https://www.python.org/), FFmpeg und iTunes (wegen des USB-Treibers).
@@ -40,8 +38,12 @@ GitHub Actions baut die App und testet sie im Simulator (`ios/build.sh`, `ios/te
 
 ## Tempo
 
-Das iPhone 16 und 16 Plus haben USB 2, realistisch sind grob 30–40 MB/s. Die Pro-Modelle können mit passendem
-Kabel USB 3.
+Das iPhone 16 hat USB 2, gemessen kommen höchstens rund 33 MB/s durchs Kabel, zeitweise bremst das iPhone selbst
+deutlich darunter. Kleine Dateien gehen deshalb zu viert gleichzeitig rüber, und umgewandelt wird nebenher.
+
+**Turbo** (Knopf oben) verkleinert dicke Videos vorher auf 720p mit 30 Bildern, komplett auf der NVIDIA-Karte.
+Gemessen: 305 MB (Full HD, 60 Mbit/s) in 5,5 statt 11,7 Sekunden. Würde das Verkleinern länger dauern als das Senden,
+geht das Original rüber. Fotos bleiben immer original. Ohne NVIDIA-Karte ändert Turbo nichts.
 
 ## Tests
 

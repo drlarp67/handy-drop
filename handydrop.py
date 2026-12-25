@@ -14,11 +14,15 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
+from contextlib import nullcontext
 from functools import lru_cache
 from pathlib import Path
 
 APP = "de.handydrop.app"
 REMOTE_DIR = "/Documents/Handy-Drop"
+CHUNK, IN_FLIGHT = 4 * 1024 * 1024, 3  # gemessen: 3 Stuecke unterwegs statt auf jede Antwort warten
+SENDERS, BIG = 4, 16 * 1024 * 1024  # kleine Dateien gleichzeitig, grosse nacheinander: das iPhone antwortet traege
+CONVERTERS = 3  # ein langes Video haelt die Fotos dahinter nicht auf
 REMOTE_PART = "/Documents/handydrop.part"  # ausserhalb des Ordners: halbe Dateien werden nie importiert
 CONFIG = Path(__file__).with_name("config.json")
 IPA = Path(__file__).with_name("Handy-Drop.ipa")
@@ -108,10 +112,43 @@ def run_ffmpeg(args, duration, progress):
         raise ValueError(f"Umwandeln fehlgeschlagen: {message or 'ffmpeg-Fehler'}")
 
 
-def prepare_video(path, out_dir, progress):
+def rate(video):
+    top, _, bottom = video.get("avg_frame_rate", "0/1").partition("/")
+    return float(top) / float(bottom or 1) if float(bottom or 1) else 0.0
+
+
+def turbo_pays(video, duration, size):
+    """Nur verkleinern, wenn Grafikkarte + Rest senden klar schneller ist als das Original durchs Kabel.
+    Gemessen: Kabel 31 MB/s, RTX 4060 Ti etwa 700 Bilder/s (Full HD) bzw. 400 (4K), 1 s Anlauf."""
+    frames = duration * (rate(video) or 30)
+    encode = 1 + frames / (400 if video["width"] * video["height"] > 4_000_000 else 700)
+    return encode + duration * 0.55e6 / 31e6 < 0.8 * size / 31e6
+
+
+def turbo_video(path, out, video, duration, audio, ten_bit, progress):
+    """720p mit 30 Bildern, komplett auf der NVIDIA-Karte."""
+    raw = out.with_name("turbo.mp4")
+    side = min(1280, max(video["width"], video["height"]))
+    steps = ["fps=30"] if rate(video) > 31 else []
+    steps.append(f"scale_cuda={side}:{side}:force_original_aspect_ratio=decrease:force_divisible_by=2"
+                 f":format={'p010le' if ten_bit else 'yuv420p'}")
+    run_ffmpeg(["-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-noautorotate", "-i", str(path),
+                "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "0", "-vf", ",".join(steps),
+                "-c:v", "hevc_nvenc", "-preset", "p1", "-rc", "vbr", "-cq", "32", "-b:v", "0", "-maxrate", "4M",
+                "-bufsize", "8M", "-tag:v", "hvc1", *audio, str(raw)], duration, progress)
+    # Die Drehung (hochkant gefilmt) geht auf der Karte verloren und kommt hier ohne Neuberechnung wieder dran.
+    turn = next((s["rotation"] for s in video.get("side_data_list", []) if "rotation" in s), 0)
+    run_ffmpeg([*(["-display_rotation:v:0", str(turn)] if turn else []), "-i", str(raw), "-map", "0", "-c", "copy",
+                "-movflags", "+faststart", str(out)], 0, progress)
+    raw.unlink()
+    if abs(float(probe(out)["format"].get("duration") or 0) - duration) > 1:
+        raise ValueError("Turbo-Ergebnis ist unvollstaendig")
+
+
+def prepare_video(path, out_dir, progress, turbo=False):
     info = probe(path)
     v_ok, a_ok, original_ok = plan_video(path, info)
-    if original_ok:
+    if original_ok and not turbo:
         return path
     out = out_dir / (path.stem + ".mp4")
     v = next(s for s in info["streams"] if s["codec_type"] == "video"
@@ -123,10 +160,18 @@ def prepare_video(path, out_dir, progress):
         run_ffmpeg(["-i", str(path), "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "0",
                     *video, *audio, "-movflags", "+faststart", str(out)], duration, progress)
 
+    ten_bit = "10" in (v.get("pix_fmt") or "") or "12" in (v.get("pix_fmt") or "")
+    if turbo and hw_encoder() == "hevc_nvenc" and (not v_ok or turbo_pays(v, duration, path.stat().st_size)):
+        try:
+            turbo_video(path, out, v, duration, audio, ten_bit, progress)
+            return out
+        except ValueError:
+            pass  # die Karte kann das Format nicht: normaler Weg
+    if original_ok:
+        return path
     if v_ok:  # nur umpacken: verlustfrei und schnell
         convert(["-c:v", "copy", *(["-tag:v", "hvc1"] if v["codec_name"] == "hevc" else [])])
         return out
-    ten_bit = "10" in (v.get("pix_fmt") or "") or "12" in (v.get("pix_fmt") or "")
     even = ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"]
     encoder = hw_encoder()
     try:
@@ -158,11 +203,11 @@ def prepare_image(path, out_dir):
     return out
 
 
-def prepare(path, out_dir, progress=lambda f: None):
+def prepare(path, out_dir, progress=lambda f: None, turbo=False):
     """Gibt eine Datei zurueck, die die Fotos-App nimmt (das Original, wenn es schon passt)."""
     ext = path.suffix.lower()
     if ext in VIDEO:
-        return prepare_video(path, out_dir, progress)
+        return prepare_video(path, out_dir, progress, turbo)
     if ext in SUPPORTED:
         return prepare_image(path, out_dir)
     raise ValueError("Kein Foto oder Video")
@@ -262,31 +307,45 @@ async def open_iphone(confirm, declined):
         raise
 
 
-async def push(afc, path, progress):
+async def push(afc, path, progress, part=REMOTE_PART, naming=None):
+    """naming: Sperre, damit zwei gleichnamige Dateien nicht gleichzeitig denselben Namen bekommen."""
     size = path.stat().st_size
-    handle = await afc.fopen(REMOTE_PART, "w")
+    handle = await afc.fopen(part, "w")
+    flying, sent = [], 0  # die Stuecke gehen in Startreihenfolge raus
+
+    async def landed():
+        nonlocal sent
+        task, length = flying[0]
+        await task
+        del flying[0]
+        sent += length
+        progress(sent / size)
     try:
-        sent = 0
         with open(path, "rb") as f:
-            while chunk := await asyncio.to_thread(f.read, 4 * 1024 * 1024):
-                await afc.fwrite(handle, chunk)
-                sent += len(chunk)
-                progress(sent / size)
+            while chunk := await asyncio.to_thread(f.read, CHUNK):
+                flying.append((asyncio.create_task(afc.fwrite(handle, chunk)), len(chunk)))
+                if len(flying) == IN_FLIGHT:
+                    await landed()
+        while flying:
+            await landed()
     finally:
+        # nie mitten im Stueck abbrechen, sonst passt der Rest der Leitung nicht mehr
+        await asyncio.gather(*(task for task, _ in flying), return_exceptions=True)
         await afc.fclose(handle)
-    if int((await afc.stat(REMOTE_PART))["st_size"]) != size:
+    if int((await afc.stat(part))["st_size"]) != size:
         raise OSError("Datei kam unvollstaendig an")
-    target, n = f"{REMOTE_DIR}/{path.name}", 1
-    while await afc.exists(target):
-        target, n = f"{REMOTE_DIR}/{path.stem} ({n}){path.suffix}", n + 1
-    await afc.rename(REMOTE_PART, target)
+    async with naming or nullcontext():
+        target, n = f"{REMOTE_DIR}/{path.name}", 1
+        while await afc.exists(target):
+            target, n = f"{REMOTE_DIR}/{path.stem} ({n}){path.suffix}", n + 1
+        await afc.rename(part, target)
     return target
 
 
 async def close(session):
     for part in reversed(session):
         try:
-            await part.close()
+            await getattr(part, "aclose", part.close)()
         except Exception:
             pass
 
@@ -296,7 +355,10 @@ async def close(session):
 @dataclass(eq=False)
 class Job:
     source: Path
+    turbo: bool = False
     ready: Path | None = None
+    original: int = 0  # Groesse vorher
+    size: int = 0  # Groesse, die durchs Kabel geht
 
 
 class Worker:
@@ -310,7 +372,8 @@ class Worker:
         atexit.register(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def start(self):
-        threading.Thread(target=self._convert, daemon=True).start()
+        for _ in range(CONVERTERS):
+            threading.Thread(target=self._convert, daemon=True).start()
         threading.Thread(target=lambda: asyncio.run(self._send()), daemon=True).start()
 
     def _convert(self):
@@ -319,7 +382,8 @@ class Worker:
             try:
                 self.report(job, "Prüfe Format", 0, False)
                 folder = Path(tempfile.mkdtemp(dir=self.tmp))
-                job.ready = prepare(job.source, folder, lambda f: self.report(job, "Wandle um", f, False))
+                job.ready = prepare(job.source, folder, lambda f: self.report(job, "Turbo" if job.turbo else "Wandle um", f, False), job.turbo)
+                job.original, job.size = job.source.stat().st_size, job.ready.stat().st_size
                 self.report(job, "Wartet aufs Senden", 0, False)
                 self.outbox.put(job)
             except Exception as e:
@@ -327,50 +391,71 @@ class Worker:
 
     async def _imported(self, afc, sent):
         """Die App leert den Ordner: was dort weg ist, liegt in Fotos."""
+        known = list(sent)  # vor dem Nachsehen merken, sonst gilt gerade Angekommenes als schon gesichert
         left = set(await afc.listdir(REMOTE_DIR))
-        for target in [t for t in sent if t.rpartition("/")[2] not in left]:
+        for target in [t for t in known if t.rpartition("/")[2] not in left]:
             self.report(sent.pop(target), "In Fotos", 1, True)
 
-    async def _send(self):
-        session, declined, sent, checked = None, set(), {}, 0.0
+    async def _connected(self):
+        async with self.connecting:
+            if self.session is None:
+                self.session = await self.connect(self.confirm, self.declined)
+                self.status("iPhone 16 verbunden")
+            return self.session
+
+    async def _drop(self, session):
+        """Leitung aufgeben. True fuer den, der es zuerst merkt."""
+        if session is None or self.session is not session:
+            return False
+        self.session = None
+        self.sent.clear()  # einmal gesendet bleibt gesendet
+        await close(session)
+        return True
+
+    async def _deliver(self, job, part, big, naming):
+        failures = 0
         while True:
-            try:  # abfragen statt blockieren, sonst haengt das Programm beim Beenden
-                job = self.outbox.get_nowait()
-            except queue.Empty:
-                await asyncio.sleep(0.1)
-                if session and sent and time.monotonic() - checked > min(1, self.retry):
-                    try:
-                        await self._imported(session[1], sent)
-                    except Exception:  # Kabel raus: einmal gesendet bleibt gesendet
-                        await close(session)
-                        session = None
-                        sent.clear()
-                    checked = time.monotonic()
-                continue
-            failures = 0
-            while True:
-                try:
-                    if session is None:
-                        session = await self.connect(self.confirm, declined)
-                    self.status("iPhone 16 verbunden")
-                    target = await push(session[1], job.ready, lambda f: self.report(job, "Sende", f, False))
-                    sent[target] = job
-                    self.report(job, "Fertig", 1, True)
+            session = None
+            try:
+                async with big if job.size > BIG else nullcontext():
+                    session = await self._connected()
+                    target = await push(session[1], job.ready, lambda f: self.report(job, "Sende", f, False), part, naming)
+                self.sent[target] = job
+                self.report(job, "Fertig", 1, True)
+                break
+            except NotReady as e:
+                self.status(str(e))
+            except Exception as e:
+                # Reisst eine Datei die Leitung ab, zaehlt das nur fuer sie, nicht fuer die daneben
+                failures += await self._drop(session)
+                self.status("Verbindung weg, ich versuch's gleich nochmal")
+                if failures >= 3:
+                    self.report(job, f"Senden fehlgeschlagen: {e or type(e).__name__}", None, True)
                     break
-                except NotReady as e:
-                    self.status(str(e))
-                except Exception as e:
-                    was_connected, session = session, None
-                    if was_connected:
-                        await close(was_connected)
-                        sent.clear()
-                        failures += 1
-                    self.status("Verbindung weg, ich versuch's gleich nochmal")
-                    if failures >= 3:
-                        self.report(job, f"Senden fehlgeschlagen: {e or type(e).__name__}", None, True)
+            await asyncio.sleep(self.retry)
+        if job.ready != job.source:
+            job.ready.unlink(missing_ok=True)
+
+    async def _send(self):
+        self.session, self.declined, self.sent, self.connecting = None, set(), {}, asyncio.Lock()
+        big, naming, checked, active = asyncio.Lock(), asyncio.Lock(), 0.0, {}
+        while True:
+            for part in [p for p, task in active.items() if task.done()]:
+                del active[part]
+                if not active and self.outbox.empty() and self.todo.empty() and self.session:
+                    self.status("Alles drüben.")
+            for part in [REMOTE_PART + str(i) for i in range(SENDERS)]:
+                if part not in active:
+                    try:
+                        job = self.outbox.get_nowait()
+                    except queue.Empty:
                         break
-                await asyncio.sleep(self.retry)
-            if job.ready != job.source:
-                job.ready.unlink(missing_ok=True)
-            if self.outbox.empty() and self.todo.empty() and session:
-                self.status("Alles drüben.")
+                    active[part] = asyncio.create_task(self._deliver(job, part, big, naming))
+            session = self.session
+            if session and self.sent and time.monotonic() - checked > min(1, self.retry):
+                try:
+                    await self._imported(session[1], self.sent)
+                except Exception:
+                    await self._drop(session)
+                checked = time.monotonic()
+            await asyncio.sleep(0.02 if active else 0.1)  # abfragen statt blockieren, sonst haengt das Beenden
