@@ -65,17 +65,17 @@ struct ContentView: View {
     @Environment(\.openURL) private var openURL
 
     private var title: String {
-        if importer.denied { return "Fotos ist gesperrt" }
-        if importer.waiting > 0 { return "Noch \(importer.waiting)" }
-        if importer.saved > 0 { return "\(importer.saved) in Fotos" }
-        return "Bereit"
+        if importer.denied { return "No access to Photos" }
+        if importer.waiting > 0 { return "\(importer.waiting) to go" }
+        if importer.saved > 0 { return "\(importer.saved) in Photos" }
+        return "Ready"
     }
 
     private var detail: String {
-        if importer.denied { return "Erlaube Handy-Drop, Fotos hinzuzufügen." }
-        if importer.waiting > 0 { return "Wird in Fotos gesichert. Lass die App kurz offen." }
-        if importer.saved > 0 { return "Fertig. Du findest alles in der Fotos-App." }
-        return "Zieh am PC etwas ins Handy-Drop-Fenster. Es landet hier direkt in Fotos."
+        if importer.denied { return "Allow Handy-Drop to add photos." }
+        if importer.waiting > 0 { return "Saving to Photos. Keep the app open for a moment." }
+        if importer.saved > 0 { return "Done. You'll find everything in the Photos app." }
+        return "Drag something into the Handy-Drop window on your PC. It goes straight to Photos here."
     }
 
     private var symbol: String {
@@ -95,13 +95,13 @@ struct ContentView: View {
                 Text(title).font(.largeTitle.bold())
                 Text(detail).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 if importer.denied {
-                    Button("Einstellungen öffnen") {
+                    Button("Open Settings") {
                         openURL(URL(string: UIApplication.openSettingsURLString)!)
                     }
                     .buttonStyle(.borderedProminent).tint(blue).foregroundStyle(ink)
                 }
                 ForEach(importer.failed.sorted(by: { $0.key < $1.key }), id: \.key) { name, reason in
-                    Text("\(name) ging nicht: \(reason)").font(.footnote).foregroundStyle(.red)
+                    Text("\(name) didn't work: \(reason)").font(.footnote).foregroundStyle(.red)
                         .multilineTextAlignment(.center)
                 }
             }

@@ -5,8 +5,6 @@ No cloud, no iTunes sync, converted automatically if needed.
 
 ![Handy-Drop while transferring](docs/screenshot.png)
 
-> The app itself is currently in **German**. Button names below are shown as *German (English)*.
-
 ## Features
 
 - **Straight into Photos:** a small companion app on the iPhone saves everything to the Photos app. iCloud Photos can stay on.
@@ -60,9 +58,8 @@ Windows can't write to the Photos app over USB. That's why the iPhone needs the 
 1. Connect the iPhone and unlock it.
 2. Open Handy-Drop on the iPhone and keep it open.
 3. Drag photos, videos or whole folders into the window on the PC.
-4. The first time, Handy-Drop asks *Ist das dein iPhone?* (Is this your iPhone?). Click *Ja, das ist meins* (Yes, that's mine).
-5. A file is done when it says *In Fotos* (In Photos). If it says *Auf dem iPhone* (On the iPhone), just open the app on
-   the iPhone.
+4. The first time, Handy-Drop asks *Is this your iPhone?* Click *Yes, that's mine*.
+5. A file is done when it says *In Photos*. If it says *On the iPhone*, just open the app on the iPhone.
 
 **After 7 days** the app expires if you use a free Apple ID. Simply install it again with iloader.
 
@@ -81,13 +78,13 @@ Without Turbo, the cable is the limit on USB 2 iPhones. The most we measured was
 
 | Problem | Solution |
 |---|---|
-| *Warte auf dein iPhone* (Waiting for your iPhone) | Check the cable and iTunes, unlock the iPhone and tap **Trust**. Some cables only charge. |
-| *Die App fehlt auf dem iPhone* (The app is missing on the iPhone) | Install `Handy-Drop.ipa` with iloader. |
+| *Waiting for your iPhone* | Check the cable and iTunes, unlock the iPhone and tap **Trust**. Some cables only charge. |
+| *The app is missing on the iPhone* | Install `Handy-Drop.ipa` with iloader. |
 | iloader: maximum number of apps reached | A free Apple ID allows only 3 sideloaded apps, and expired ones count too. Delete one of them. |
 | iloader: error `-29004` | Reset the anisette state in the iloader settings and sign in again. |
 | The iPhone app no longer opens | The 7 days are over. Install it again with iloader. |
 | You have a new iPhone | Close Handy-Drop, delete `config.json` in its folder and start it again. |
-| Wrong answer to *Ist das dein iPhone?* | If you clicked *Nein* (No), restart Handy-Drop. If you clicked *Ja* (Yes), close it, delete `config.json` and start it again. |
+| Wrong answer to *Is this your iPhone?* | If you clicked *No*, restart Handy-Drop. If you clicked *Yes, that's mine*, close it, delete `config.json` and start it again. |
 
 ## Privacy
 

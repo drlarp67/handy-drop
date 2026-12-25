@@ -184,7 +184,7 @@ class Senden(Base):
         b.write_bytes(b"2" * 10)
         afc = FakeAfc(break_once=True)
         done = self.run_worker(afc, [a, b], connect_errors=2)
-        self.assertEqual([e[1] for e in done], ["Fertig", "Fertig"])
+        self.assertEqual([e[1] for e in done], ["Done", "Done"])
         self.assertEqual(set(afc.files), {h.REMOTE_DIR + "/x.png", h.REMOTE_DIR + "/x (1).png"})
         self.assertEqual(set(afc.files.values()), {a.read_bytes(), b.read_bytes()})
         self.assertTrue(a.exists() and b.exists())
@@ -206,11 +206,11 @@ class Senden(Base):
             while event not in events and time.time() < end:
                 time.sleep(0.02)
             self.assertIn(event, events)
-        wait(("b.png", "Fertig"))
+        wait(("b.png", "Done"))
         del afc.files[h.REMOTE_DIR + "/a.png"]  # so sieht es aus, wenn die App a gesichert hat
-        wait(("a.png", "In Fotos"))
+        wait(("a.png", "In Photos"))
         time.sleep(0.3)
-        self.assertNotIn(("b.png", "In Fotos"), events)
+        self.assertNotIn(("b.png", "In Photos"), events)
 
     def test_langes_video_haelt_fotos_nicht_auf(self):
         slow, quick = self.dir / "a.png", self.dir / "b.png"
@@ -246,7 +246,7 @@ class Senden(Base):
         bad.write_text("x")
         good.write_bytes(b"ok")
         done = self.run_worker(FakeAfc(), [bad, good])
-        self.assertEqual(sorted(e[1] for e in done), ["Fertig", "Kein Foto oder Video"])
+        self.assertEqual(sorted(e[1] for e in done), ["Done", "Not a photo or video"])
 
 
 if __name__ == "__main__":

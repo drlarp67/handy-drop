@@ -10,7 +10,7 @@
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<key>CFBundleShortVersionString</key><string>1.0</string>
 	<key>CFBundleVersion</key><string>1</string>
-	<key>CFBundleDevelopmentRegion</key><string>de</string>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
 	<key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
 	<key>MinimumOSVersion</key><string>17.0</string>
 	<key>LSRequiresIPhoneOS</key><true/>
@@ -19,7 +19,7 @@
 	<key>UILaunchScreen</key><dict/>
 	<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 	<key>UIFileSharingEnabled</key><true/>
-	<key>NSPhotoLibraryAddUsageDescription</key><string>Handy-Drop legt die Fotos und Videos von deinem PC in die Fotos-App.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key><string>Handy-Drop saves the photos and videos from your PC to the Photos app.</string>
 	<key>CFBundleIcons</key>
 	<dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>Icon60x60</string></array></dict></dict>
 </dict>

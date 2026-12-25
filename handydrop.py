@@ -41,7 +41,7 @@ def probe(path):
         ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
     if r.returncode:
-        raise ValueError("Datei ist kaputt oder kein Video")
+        raise ValueError("File is damaged or not a video")
     return json.loads(r.stdout)
 
 
@@ -51,7 +51,7 @@ def plan_video(path, info):
     v = next((s for s in streams if s["codec_type"] == "video"
               and not s.get("disposition", {}).get("attached_pic")), None)
     if v is None:
-        raise ValueError("Kein Bild in der Datei")
+        raise ValueError("No video track in the file")
     a = next((s for s in streams if s["codec_type"] == "audio"), None)
     pix = v.get("pix_fmt")
     if v["codec_name"] == "h264":
@@ -105,7 +105,7 @@ def run_ffmpeg(args, duration, progress):
             elif line.startswith(("Error", "[")):
                 message = line.strip()
     if p.returncode:
-        raise ValueError(f"Umwandeln fehlgeschlagen: {message or 'ffmpeg-Fehler'}")
+        raise ValueError(f"Conversion failed: {message or 'ffmpeg error'}")
 
 
 def rate(video):
@@ -138,7 +138,7 @@ def turbo_video(path, out, video, duration, audio, ten_bit, progress):
                 "-movflags", "+faststart", str(out)], 0, progress)
     raw.unlink()
     if abs(float(probe(out)["format"].get("duration") or 0) - duration) > 1:
-        raise ValueError("Turbo-Ergebnis ist unvollstaendig")
+        raise ValueError("Turbo result is incomplete")
 
 
 def prepare_video(path, out_dir, progress, turbo=False):
@@ -206,7 +206,7 @@ def prepare(path, out_dir, progress=lambda f: None, turbo=False):
         return prepare_video(path, out_dir, progress, turbo)
     if ext in SUPPORTED:
         return prepare_image(path, out_dir)
-    raise ValueError("Kein Foto oder Video")
+    raise ValueError("Not a photo or video")
 
 
 def expand(paths):
@@ -257,20 +257,20 @@ async def connect_iphone(confirm, declined):
     saved = load().get("udid")
     serial = pick_serial(await list_devices(), saved, declined)
     if serial is None:
-        raise NotReady("Warte auf dein iPhone: Kabel anstecken")
+        raise NotReady("Waiting for your iPhone: connect the cable")
     if not saved and not await asyncio.to_thread(confirm, serial):
         declined.add(serial)
-        raise NotReady("Warte auf dein iPhone: Kabel anstecken")
+        raise NotReady("Waiting for your iPhone: connect the cable")
     try:
         lockdown = await create_using_usbmux(serial=serial, connection_type="USB", pair_timeout=60)
     except ex.PasswordRequiredError:
-        raise NotReady("iPhone bitte entsperren")
+        raise NotReady("Please unlock your iPhone")
     except (ex.UserDeniedPairingError, ex.PairingDialogResponsePendingError, ex.NotPairedError):
-        raise NotReady("Tippe auf dem iPhone auf „Vertrauen“")
+        raise NotReady("Tap “Trust” on your iPhone")
     if not lockdown.product_type.startswith("iPhone"):
         await lockdown.close()
         declined.add(serial)
-        raise NotReady("Das ist kein iPhone, ich ignoriere es")
+        raise NotReady("That's not an iPhone, ignoring it")
     save(udid=serial)
     return lockdown
 
@@ -290,7 +290,7 @@ async def open_iphone(confirm, declined):
     try:
         app = await installed_app(lockdown)
         if app is None:
-            raise NotReady("Die App fehlt auf dem iPhone. Klick oben auf „iPhone einrichten“.")
+            raise NotReady("The app is missing on the iPhone. Click “Set up iPhone” above.")
         afc = await HouseArrestService.create(lockdown, app, documents_only=True)
         if not await afc.exists(REMOTE_DIR):
             await afc.makedirs(REMOTE_DIR)
@@ -326,7 +326,7 @@ async def push(afc, path, progress, part=REMOTE_PART, naming=None):
         await asyncio.gather(*(task for task, _ in flying), return_exceptions=True)
         await afc.fclose(handle)
     if int((await afc.stat(part))["st_size"]) != size:
-        raise OSError("Datei kam unvollstaendig an")
+        raise OSError("File arrived incomplete")
     async with naming or nullcontext():
         target, n = f"{REMOTE_DIR}/{path.name}", 1
         while await afc.exists(target):
@@ -373,11 +373,11 @@ class Worker:
         while True:
             job = self.todo.get()
             try:
-                self.report(job, "Prüfe Format", 0, False)
+                self.report(job, "Checking format", 0, False)
                 folder = Path(tempfile.mkdtemp(dir=self.tmp))
-                job.ready = prepare(job.source, folder, lambda f: self.report(job, "Turbo" if job.turbo else "Wandle um", f, False), job.turbo)
+                job.ready = prepare(job.source, folder, lambda f: self.report(job, "Turbo" if job.turbo else "Converting", f, False), job.turbo)
                 job.original, job.size = job.source.stat().st_size, job.ready.stat().st_size
-                self.report(job, "Wartet aufs Senden", 0, False)
+                self.report(job, "Waiting to send", 0, False)
                 self.outbox.put(job)
             except Exception as e:
                 self.report(job, str(e) or type(e).__name__, None, True)
@@ -387,13 +387,13 @@ class Worker:
         known = list(sent)  # vor dem Nachsehen merken, sonst gilt gerade Angekommenes als schon gesichert
         left = set(await afc.listdir(REMOTE_DIR))
         for target in [t for t in known if t.rpartition("/")[2] not in left]:
-            self.report(sent.pop(target), "In Fotos", 1, True)
+            self.report(sent.pop(target), "In Photos", 1, True)
 
     async def _connected(self):
         async with self.connecting:
             if self.session is None:
                 self.session = await self.connect(self.confirm, self.declined)
-                self.status("iPhone verbunden")
+                self.status("iPhone connected")
             return self.session
 
     async def _drop(self, session):
@@ -412,18 +412,18 @@ class Worker:
             try:
                 async with big if job.size > BIG else nullcontext():
                     session = await self._connected()
-                    target = await push(session[1], job.ready, lambda f: self.report(job, "Sende", f, False), part, naming)
+                    target = await push(session[1], job.ready, lambda f: self.report(job, "Sending", f, False), part, naming)
                 self.sent[target] = job
-                self.report(job, "Fertig", 1, True)
+                self.report(job, "Done", 1, True)
                 break
             except NotReady as e:
                 self.status(str(e))
             except Exception as e:
                 # Reisst eine Datei die Leitung ab, zaehlt das nur fuer sie, nicht fuer die daneben
                 failures += await self._drop(session)
-                self.status("Verbindung weg, ich versuch's gleich nochmal")
+                self.status("Connection lost, trying again shortly")
                 if failures >= 3:
-                    self.report(job, f"Senden fehlgeschlagen: {e or type(e).__name__}", None, True)
+                    self.report(job, f"Sending failed: {e or type(e).__name__}", None, True)
                     break
             await asyncio.sleep(self.retry)
         if job.ready != job.source:
@@ -436,7 +436,7 @@ class Worker:
             for part in [p for p, task in active.items() if task.done()]:
                 del active[part]
                 if not active and self.outbox.empty() and self.todo.empty() and self.session:
-                    self.status("Alles drüben.")
+                    self.status("All sent.")
             for part in [REMOTE_PART + str(i) for i in range(SENDERS)]:
                 if part not in active:
                     try:

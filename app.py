@@ -41,11 +41,11 @@ QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::su
 """
 
 SETUP = [
-    ("App aufs iPhone spielen", "iPhone anstecken und entsperren. In iloader auf „IPA importieren“ klicken und Handy-Drop.ipa auswählen. "
-                                "Nach 7 Tagen läuft die App ab, dann dort einfach nochmal aufspielen."),
-    ("App erlauben", "Am iPhone: Einstellungen → Datenschutz & Sicherheit → Entwicklermodus einschalten. Danach unter "
-                     "Allgemein → VPN und Geräteverwaltung deiner Apple-ID vertrauen."),
-    ("Einmal öffnen", "Handy-Drop am iPhone öffnen und den Zugriff auf Fotos erlauben. Fertig."),
+    ("Install the app on your iPhone", "Connect and unlock your iPhone. In iloader, click “Import IPA” and choose Handy-Drop.ipa. "
+                                       "The app expires after 7 days. Then simply install it again there."),
+    ("Allow the app", "On the iPhone, turn on Settings → Privacy & Security → Developer Mode. Then go to "
+                      "General → VPN & Device Management and trust your Apple ID."),
+    ("Open it once", "Open Handy-Drop on the iPhone and allow access to Photos. Done."),
 ]
 
 
@@ -110,12 +110,12 @@ class Hero(QWidget):
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
         self.fill, self.hot, self.done = 0.0, False, False
-        self.setAccessibleName("Fotos und Videos auswählen")
+        self.setAccessibleName("Choose photos and videos")
         self.anim = QVariantAnimation(self, duration=260, easingCurve=QEasingCurve.OutCubic)
         self.anim.valueChanged.connect(self._tick)
-        self.title = QLabel("Fotos und Videos\nhier reinziehen")
+        self.title = QLabel("Drop photos and\nvideos here")
         self.title.setStyleSheet("font-family: 'Segoe UI Variable Display', 'Segoe UI'; font-size: 28px; font-weight: 600;")
-        self.sub = QLabel("oder klicken und auswählen")
+        self.sub = QLabel("or click to choose")
         self.sub.setStyleSheet(f"color: {DIM}; font-size: 15px;")
         for label in (self.title, self.sub):
             label.setWordWrap(True)
@@ -212,10 +212,10 @@ class Row(QFrame):
         self.thumb = QLabel(alignment=Qt.AlignCenter)
         self.thumb.setFixedSize(48, 48)
         self.thumb.setStyleSheet(f"background: {LINE}; border-radius: 8px;")
-        self.state = QLabel("In der Warteschlange", objectName="dim", alignment=Qt.AlignRight | Qt.AlignVCenter)
+        self.state = QLabel("In the queue", objectName="dim", alignment=Qt.AlignRight | Qt.AlignVCenter)
         self.state.setTextFormat(Qt.PlainText)
         self.bar = Bar()
-        self.again = QPushButton("Nochmal")
+        self.again = QPushButton("Try again")
         self.again.clicked.connect(retry)
         self.again.hide()
         top = QHBoxLayout()
@@ -238,8 +238,8 @@ class Row(QFrame):
         self.finished, self.failed = finished, finished and part is None
         if self.job.turbo and self.job.original > self.job.size + 1e6:
             self.shrunk = f"  ·  Turbo: {self.job.original / 1e6:.0f} → {self.job.size / 1e6:.0f} MB"
-        sending = text == "Sende"
-        self.in_photos = text == "In Fotos"
+        sending = text == "Sending"
+        self.in_photos = text == "In Photos"
         self.sent = 1.0 if finished else part if sending else 0.0
         color = BAD if self.failed else GOOD if finished else DIM
         if sending:
@@ -247,7 +247,7 @@ class Row(QFrame):
         elif not finished:
             self.start, self.speed = None, ""
         if finished and not self.failed:
-            text = ("In Fotos" if self.in_photos else "Auf dem iPhone") + self.speed + self.shrunk
+            text = ("In Photos" if self.in_photos else "On the iPhone") + self.speed + self.shrunk
         elif part and not finished:
             text = f"{text}  {part:.0%}{self.speed}"
         if len(text) > 60:
@@ -325,12 +325,12 @@ def show_ipa():
 class Setup(QDialog):
     def __init__(self, parent):
         super().__init__(parent)
-        self.setWindowTitle("iPhone einrichten")
+        self.setWindowTitle("Set up iPhone")
         self.setFixedWidth(500)
         box = QVBoxLayout(self)
         box.setContentsMargins(28, 24, 28, 24)
         box.setSpacing(16)
-        box.addWidget(QLabel("Einmal einrichten, dann läuft's", objectName="brand"))
+        box.addWidget(QLabel("Set it up once and you're ready to go", objectName="brand"))
         for i, (title, text) in enumerate(SETUP, 1):
             line = QHBoxLayout()
             line.setSpacing(14)
@@ -349,11 +349,11 @@ class Setup(QDialog):
             line.addLayout(words, 1)
             box.addLayout(line)
             if i == 1:
-                show = QPushButton("Handy-Drop.ipa zeigen", objectName="primary", autoDefault=False)
+                show = QPushButton("Show Handy-Drop.ipa", objectName="primary", autoDefault=False)
                 show.clicked.connect(show_ipa)
                 words.insertSpacing(2, 6)
                 words.insertWidget(3, show, 0, Qt.AlignLeft)
-        ok = QPushButton("Schließen", autoDefault=False)
+        ok = QPushButton("Close", autoDefault=False)
         ok.clicked.connect(self.accept)
         box.addWidget(ok, 0, Qt.AlignRight)
 
@@ -368,21 +368,21 @@ class Window(QWidget):
         self.rows, self.message = {}, ""
         self.pool = QThreadPool(self, maxThreadCount=2)
 
-        setup = QPushButton("iPhone einrichten")
+        setup = QPushButton("Set up iPhone")
         setup.clicked.connect(lambda: Setup(self).exec())
         head = QHBoxLayout()
         head.addWidget(QLabel("Handy-Drop", objectName="brand"))
         head.addStretch()
         self.turbo = QPushButton("Turbo", objectName="turbo", checkable=True, checked=bool(core.load().get("turbo")))
-        self.turbo.setToolTip("Große Videos werden vor dem Senden auf 720p mit 30 Bildern verkleinert.\n"
-                              "Viel schneller drüben, aber schlechtere Qualität. Das Original am PC bleibt, wie es ist.")
+        self.turbo.setToolTip("Shrinks large videos to 720p at 30 frames per second before sending.\n"
+                              "Arrives much faster, but in lower quality. The original on your PC stays unchanged.")
         self.turbo.toggled.connect(self.set_turbo)
         head.addWidget(self.turbo)
         head.addWidget(setup)
         self.hero = Hero()
         self.hero.clicked.connect(self.choose)
         self.count = QLabel(objectName="dim")
-        self.clear = QPushButton("Liste aufräumen")
+        self.clear = QPushButton("Clear finished")
         self.clear.clicked.connect(self.clear_done)
         self.tools = QWidget()
         tools = QHBoxLayout(self.tools)
@@ -435,10 +435,10 @@ class Window(QWidget):
     def confirm(self, serial):
         def ask():
             box = QMessageBox(self.top())
-            box.setWindowTitle("Neues iPhone")
-            box.setText(f"Ist das dein iPhone? (Geräte-ID endet auf {serial[-4:]})\n\nBei „Nein“ lasse ich es in Ruhe.")
-            yes = box.addButton("Ja, das ist meins", QMessageBox.YesRole)
-            box.addButton("Nein", QMessageBox.NoRole)
+            box.setWindowTitle("New iPhone")
+            box.setText(f"Is this your iPhone? (Device ID ends in {serial[-4:]})\n\nIf you choose “No”, Handy-Drop leaves it alone.")
+            yes = box.addButton("Yes, that's mine", QMessageBox.YesRole)
+            box.addButton("No", QMessageBox.NoRole)
             box.exec()
             return box.clickedButton() is yes
         return self.in_ui(ask)
@@ -449,7 +449,7 @@ class Window(QWidget):
 
     def choose(self):
         kinds = " ".join("*" + e for e in sorted(core.SUPPORTED))
-        files, _ = QFileDialog.getOpenFileNames(self, "Fotos und Videos auswählen", "", f"Fotos und Videos ({kinds})")
+        files, _ = QFileDialog.getOpenFileNames(self, "Choose photos and videos", "", f"Photos and videos ({kinds})")
         self.add(files)
 
     def add(self, paths):
@@ -463,7 +463,7 @@ class Window(QWidget):
         self.refresh()
 
     def retry(self, job):
-        self.rows[job].show_state("In der Warteschlange", 0, False)
+        self.rows[job].show_state("In the queue", 0, False)
         self.worker.todo.put(job)
         self.refresh()
 
@@ -488,23 +488,23 @@ class Window(QWidget):
         failed = sum(r.failed for r in rows)
         sent = sum(r.finished and not r.failed for r in rows)
         total = len(rows) - failed
-        self.count.setText(f"{len(rows)} {'Datei' if len(rows) == 1 else 'Dateien'}"
-                           + (f", {failed} nicht gesendet" if failed else ""))
+        self.count.setText(f"{len(rows)} {'file' if len(rows) == 1 else 'files'}"
+                           + (f", {failed} not sent" if failed else ""))
         if not rows:
-            self.hero.show_state("Fotos und Videos\nhier reinziehen", "Turbo: große Videos kommen kleiner an (720p)" if self.turbo.isChecked()
-                                 else "oder klicken und auswählen", 0)
+            self.hero.show_state("Drop photos and\nvideos here", "Turbo: large videos arrive smaller (720p)" if self.turbo.isChecked()
+                                 else "or click to choose", 0)
         elif all(r.finished for r in rows):
             if sent:
                 saved = sum(r.in_photos for r in rows)
-                where = "in Fotos" if saved == sent else "drüben"
-                title = f"{sent} von {len(rows)} {where}" if failed else f"Alles {where}"
-                hint = ("Du kannst das Kabel abziehen." if saved == sent
-                        else "Öffne Handy-Drop am iPhone, dann landet alles in Fotos.")
+                where = "in Photos" if saved == sent else "sent"
+                title = f"{sent} of {len(rows)} {where}" if failed else f"All {where}"
+                hint = ("You can unplug the cable." if saved == sent
+                        else "Open Handy-Drop on the iPhone to save everything to Photos.")
                 self.hero.show_state(title, hint, sent / len(rows), not failed)
             else:
-                self.hero.show_state("Das hat nicht geklappt", "Der Grund steht unten bei der Datei.", 0)
+                self.hero.show_state("That didn't work", "See the reason next to the file below.", 0)
         else:
-            self.hero.show_state(f"{sent} von {total} drüben", self.message or "Wird vorbereitet",
+            self.hero.show_state(f"{sent} of {total} sent", self.message or "Getting ready",
                                  sum(r.sent for r in rows if not r.failed) / total)
 
     def dragEnterEvent(self, e):
@@ -524,10 +524,10 @@ class Window(QWidget):
     def closeEvent(self, e):
         if any(not r.finished for r in self.rows.values()):
             box = QMessageBox(self)
-            box.setWindowTitle("Handy-Drop beenden")
-            box.setText("Es ist noch nicht alles auf dem iPhone. Trotzdem beenden?")
-            quit_ = box.addButton("Beenden", QMessageBox.DestructiveRole)
-            box.addButton("Weiter senden", QMessageBox.RejectRole)
+            box.setWindowTitle("Quit Handy-Drop")
+            box.setText("Not everything is on the iPhone yet. Quit anyway?")
+            quit_ = box.addButton("Quit", QMessageBox.DestructiveRole)
+            box.addButton("Keep sending", QMessageBox.RejectRole)
             box.exec()
             if box.clickedButton() is not quit_:
                 e.ignore()
