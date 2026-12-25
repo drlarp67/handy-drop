@@ -4,8 +4,5 @@ shots/
 # enthaelt die Geraete-ID des gekoppelten iPhones
 config.json
 ios/build/
-signer/target/
-/signer.exe
 /Handy-Drop.ipa
 Testdateien/
-letzter-fehler.txt

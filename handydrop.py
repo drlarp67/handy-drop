@@ -22,9 +22,6 @@ REMOTE_DIR = "/Documents/Handy-Drop"
 REMOTE_PART = "/Documents/handydrop.part"  # ausserhalb des Ordners: halbe Dateien werden nie importiert
 CONFIG = Path(__file__).with_name("config.json")
 IPA = Path(__file__).with_name("Handy-Drop.ipa")
-SIGNER = Path(__file__).with_name("signer.exe")
-ERROR_LOG = Path(__file__).with_name("letzter-fehler.txt")
-RENEW_AFTER = 5 * 86400  # eine kostenlose Apple-ID haelt 7 Tage, zwei Tage Luft
 # Die UDID beginnt mit der Chip-Nummer; 8140 = A18 (iPhone-16-Reihe).
 # So wird jedes andere Handy aussortiert, ohne es anzusprechen.
 A18_PREFIX = "00008140"
@@ -186,10 +183,6 @@ class NotReady(Exception):
     """iPhone fehlt oder ist noch nicht bereit; spaeter nochmal versuchen."""
 
 
-class Stop(Exception):
-    """Aufspielen hat nicht geklappt; nicht von allein wiederholen, sonst sperrt Apple das Konto."""
-
-
 def load():
     try:
         return json.loads(CONFIG.read_text())
@@ -201,57 +194,8 @@ def save(**new):
     CONFIG.write_text(json.dumps(load() | new))
 
 
-def renew_due(now=None):
-    c = load()
-    return bool(c.get("email")) and (now or time.time()) - c.get("installed", 0) > RENEW_AFTER
-
-
-def explain(error):
-    """Macht aus dem technischen Fehlerbericht einen lesbaren Satz; der ganze steht in letzter-fehler.txt."""
-    if "-29004" in error:
-        return ("Apple lehnt die Anmeldung gerade ab (Fehler -29004). An deinem Passwort liegt das nicht. "
-                "Warte ein paar Minuten und versuch es nochmal.")
-    if "-20101" in error or "-22406" in error:
-        return "Apple-ID oder Passwort stimmt nicht."
-    points = [line.strip(" ●") for line in error.splitlines() if line.strip().startswith("●")]
-    return points[-1] if points else error
-
-
-def run_signer(udid, email, password, ask, status, command=None):
-    """Spielt die App auf. ask(frage) liefert die Antwort aus dem Fenster (None = abbrechen)."""
-    if command is None:
-        if not (SIGNER.exists() and IPA.exists()):
-            raise Stop("signer.exe oder Handy-Drop.ipa fehlt im Programmordner")
-        command = [str(SIGNER)]
-    p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                         text=True, encoding="utf-8", creationflags=NO_WINDOW)
-
-    def send(value):
-        p.stdin.write(json.dumps(value) + "\n")
-        p.stdin.flush()
-
-    with p:
-        send({"udid": udid, "email": email, "password": password, "ipa": str(IPA)})
-        for line in p.stdout:
-            try:
-                m = json.loads(line)
-            except ValueError:
-                continue
-            if "ask" in m:
-                send(ask(m))
-            elif "status" in m:
-                status(m["status"])
-            elif "error" in m:
-                ERROR_LOG.write_text(m["error"], encoding="utf-8")
-                raise Stop(explain(m["error"]))
-            elif m.get("done"):
-                save(udid=udid, email=email, installed=time.time())
-                return
-    raise Stop("Der Helfer wurde unerwartet beendet")
-
-
 def find_app(ids):
-    """Beim Aufspielen haengen Programme wie iloader oft die Team-ID an die Kennung an."""
+    """iloader haengt beim Aufspielen die Team-ID an die Kennung an."""
     return next((i for i in sorted(ids) if i == APP or i.startswith(APP + ".")), None)
 
 
@@ -290,7 +234,7 @@ async def connect_iphone(confirm, declined):
         declined.add(serial)
         raise NotReady("Das ist kein iPhone 16, ich ignoriere es")
     save(udid=serial)
-    return lockdown, serial
+    return lockdown
 
 
 async def installed_app(lockdown):
@@ -302,15 +246,11 @@ async def installed_app(lockdown):
         await proxy.close()
 
 
-async def open_iphone(confirm, declined, renew=None):
-    """renew(udid) spielt die App neu auf, wenn sie fehlt oder bald ablaeuft."""
+async def open_iphone(confirm, declined):
     from pymobiledevice3.services.house_arrest import HouseArrestService
-    lockdown, serial = await connect_iphone(confirm, declined)
+    lockdown = await connect_iphone(confirm, declined)
     try:
         app = await installed_app(lockdown)
-        if renew and load().get("email") and (app is None or renew_due()):
-            await asyncio.to_thread(renew, serial)
-            app = await installed_app(lockdown)
         if app is None:
             raise NotReady("Die App fehlt auf dem iPhone. Klick oben auf „iPhone einrichten“.")
         afc = await HouseArrestService.create(lockdown, app, documents_only=True)

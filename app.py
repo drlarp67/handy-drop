@@ -1,5 +1,4 @@
 """Oberflaeche von Handy-Drop. Start: python app.py"""
-import asyncio
 import atexit
 import ctypes
 import io
@@ -11,8 +10,8 @@ import time
 
 from PySide6.QtCore import QEasingCurve, QObject, QRectF, QRunnable, Qt, QThreadPool, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
-                               QLineEdit, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
+                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 import handydrop as core
 
@@ -34,8 +33,6 @@ QPushButton:hover {{ border-color: {BLUE}; }}
 QPushButton:focus {{ border: 1px solid {BLUE}; }}
 QPushButton:pressed {{ background: {LINE}; }}
 #primary {{ background: {BLUE}; color: {INK}; border-color: {BLUE}; font-weight: 600; }}
-QLineEdit {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 9px; padding: 8px 10px; }}
-QLineEdit:focus {{ border-color: {BLUE}; }}
 QPushButton:disabled {{ background: {LINE}; color: {DIM}; border-color: {LINE}; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; }}
 QScrollBar::handle:vertical {{ background: {LINE}; border-radius: 5px; min-height: 30px; }}
@@ -43,7 +40,8 @@ QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::su
 """
 
 SETUP = [
-    ("App aufs iPhone spielen", "iPhone anstecken und entsperren, mit deiner Apple-ID anmelden und auf Aufspielen klicken."),
+    ("App aufs iPhone spielen", "iPhone anstecken und entsperren. In iloader auf „IPA importieren“ klicken und Handy-Drop.ipa auswählen. "
+                                "Nach 7 Tagen läuft die App ab, dann dort einfach nochmal aufspielen."),
     ("App erlauben", "Am iPhone: Einstellungen → Datenschutz & Sicherheit → Entwicklermodus einschalten. Danach unter "
                      "Allgemein → VPN und Geräteverwaltung deiner Apple-ID vertrauen."),
     ("Einmal öffnen", "Handy-Drop am iPhone öffnen und den Zugriff auf Fotos erlauben. Fertig."),
@@ -284,7 +282,6 @@ class Bridge(QObject):
     report = Signal(object, str, object, bool)
     status = Signal(str)
     call = Signal(object)
-    setup = Signal(str, bool)
     thumb = Signal(object, QImage)
 
 
@@ -317,6 +314,11 @@ class Thumb(QRunnable):
             pass  # ohne Vorschau geht's genauso
 
 
+def show_ipa():
+    """Oeffnet den Ordner mit markierter App-Datei, zum Reinladen in iloader."""
+    subprocess.Popen(f'explorer /select,"{core.IPA}"')
+
+
 class Setup(QDialog):
     def __init__(self, parent):
         super().__init__(parent)
@@ -344,41 +346,13 @@ class Setup(QDialog):
             line.addLayout(words, 1)
             box.addLayout(line)
             if i == 1:
-                self.add_login(words)
+                show = QPushButton("Handy-Drop.ipa zeigen", objectName="primary", autoDefault=False)
+                show.clicked.connect(show_ipa)
+                words.insertSpacing(2, 6)
+                words.insertWidget(3, show, 0, Qt.AlignLeft)
         ok = QPushButton("Schließen", autoDefault=False)
         ok.clicked.connect(self.accept)
         box.addWidget(ok, 0, Qt.AlignRight)
-        parent.bridge.setup.connect(self.on_setup)
-
-    def add_login(self, words):
-        self.email = QLineEdit(core.load().get("email", ""), placeholderText="Apple-ID (E-Mail)")
-        self.password = QLineEdit(placeholderText="Passwort", echoMode=QLineEdit.Password)
-        if self.email.text():
-            self.password.setPlaceholderText("Passwort ist gespeichert")
-        self.go = QPushButton("Aufspielen", objectName="primary")
-        self.go.clicked.connect(self.install)
-        self.note = QLabel("Dein Passwort geht nur an Apple und bleibt im Windows-Passwortspeicher. Danach erneuert "
-                           "Handy-Drop die App von selbst, wenn du etwas sendest.", objectName="dim", wordWrap=True)
-        words.addSpacing(6)
-        for w in (self.email, self.password, self.note):
-            words.addWidget(w)
-            words.addSpacing(4)
-        words.addWidget(self.go, 0, Qt.AlignLeft)
-
-    def install(self):
-        email, password = self.email.text().strip(), self.password.text()
-        if not email or not (password or email == core.load().get("email")):
-            self.on_setup("Trag Apple-ID und Passwort ein.", False)
-            return
-        self.password.clear()
-        self.go.setEnabled(False)
-        self.note.setText("Suche dein iPhone 16")
-        self.parent().start_install(email, password)
-
-    def on_setup(self, text, busy):
-        self.note.setText(text)
-        self.go.setEnabled(not busy)
-
 
 class Window(QWidget):
     def __init__(self, connect=None):
@@ -430,9 +404,7 @@ class Window(QWidget):
         b.status.connect(self.on_status)
         b.call.connect(lambda work: work())
         b.thumb.connect(lambda job, image: job in self.rows and self.rows[job].set_thumb(image))
-        self.signing, self.gave_up = threading.Lock(), False
-        connect = connect or (lambda confirm, declined: core.open_iphone(confirm, declined, self.renew))
-        self.worker = core.Worker(b.report.emit, b.status.emit, self.confirm, connect)
+        self.worker = core.Worker(b.report.emit, b.status.emit, self.confirm, connect or core.open_iphone)
         self.worker.start()
         self.setFocus()  # kein Knopf soll beim Start markiert sein
 
@@ -462,51 +434,6 @@ class Window(QWidget):
             box.exec()
             return box.clickedButton() is yes
         return self.in_ui(ask)
-
-    def answer_signer(self, question):
-        def ask():
-            if question["ask"] == "code":
-                where = "per SMS" if question.get("sms") else "auf deinen Apple-Geräten"
-                code, ok = QInputDialog.getText(self.top(), "Code von Apple", f"Apple hat dir {where} einen Code geschickt:")
-                return code.strip() if ok else None
-            names = {f"{c['name'] or 'Unbenannt'} ({c['machine'] or 'unbekannt'}, {(c['serial'] or '')[-6:]})": c["serial"]
-                     for c in question["certs"]}
-            pick, ok = QInputDialog.getItem(
-                self.top(), "Zu viele Zertifikate",
-                "Apple erlaubt kein weiteres Zertifikat. Welches soll weg?\n\n"
-                "Achtung: Apps, die damit aufgespielt wurden (z. B. über iloader),\n"
-                "gehen danach nicht mehr auf, bis du sie neu aufspielst.", list(names), 0, False)
-            return names[pick] if ok else None
-        return self.in_ui(ask)
-
-    def renew(self, udid):
-        """Laeuft im Sende-Thread, wenn die App bald ablaeuft."""
-        if self.gave_up:
-            return
-        with self.signing:
-            try:
-                core.run_signer(udid, core.load()["email"], "", self.answer_signer,
-                                lambda t: self.bridge.status.emit(f"App wird erneuert: {t}"))
-            except core.Stop as e:
-                self.gave_up = True  # erst nach einem Klick wieder bei Apple anmelden
-                message = f"Die App ließ sich nicht erneuern: {e}"
-                self.in_ui(lambda: QMessageBox.warning(self.top(), "Handy-Drop", message))
-
-    def start_install(self, email, password):
-        def work():
-            async def find():
-                lockdown, serial = await core.connect_iphone(self.confirm, set())
-                await lockdown.close()
-                return serial
-            try:
-                with self.signing:
-                    core.run_signer(asyncio.run(find()), email, password, self.answer_signer,
-                                    lambda t: self.bridge.setup.emit(t, True))
-                self.gave_up = False
-                self.bridge.setup.emit("App ist drauf. Weiter mit Schritt 2.", False)
-            except Exception as e:
-                self.bridge.setup.emit(str(e) or type(e).__name__, False)
-        threading.Thread(target=work, daemon=True).start()
 
     def choose(self):
         kinds = " ".join("*" + e for e in sorted(core.SUPPORTED))
