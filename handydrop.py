@@ -1,4 +1,4 @@
-"""Handy-Drop: Fotos/Videos ins Fenster ziehen -> per USB-Kabel aufs iPhone 16.
+"""Handy-Drop: Fotos/Videos ins Fenster ziehen -> per USB-Kabel aufs iPhone.
 
 Ablauf: Datei -> (falls noetig) iPhone-taugliches Format -> Ordner der Handy-Drop-App
 auf dem iPhone. Die App (ios/App.swift) legt alles in Fotos und leert den Ordner.
@@ -26,10 +26,6 @@ CONVERTERS = 3  # ein langes Video haelt die Fotos dahinter nicht auf
 REMOTE_PART = "/Documents/handydrop.part"  # ausserhalb des Ordners: halbe Dateien werden nie importiert
 CONFIG = Path(__file__).with_name("config.json")
 IPA = Path(__file__).with_name("Handy-Drop.ipa")
-# Die UDID beginnt mit der Chip-Nummer; 8140 = A18 (iPhone-16-Reihe).
-# So wird jedes andere Handy aussortiert, ohne es anzusprechen.
-A18_PREFIX = "00008140"
-IPHONE16 = {"iPhone17,1", "iPhone17,2", "iPhone17,3", "iPhone17,4", "iPhone17,5"}
 
 VIDEO = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".wmv", ".flv", ".ts", ".mts", ".m2ts", ".mpg", ".mpeg", ".3gp", ".ogv"}
 IMAGE_OK = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".gif", ".dng"}
@@ -245,18 +241,15 @@ def find_app(ids):
 
 
 def pick_serial(devices, saved, declined=()):
-    """Waehlt nur das gemerkte iPhone 16 bzw. beim ersten Mal den einzigen A18-Kandidaten."""
+    """Waehlt nur das gemerkte iPhone bzw. beim ersten Mal das naechste, zu dem noch keiner Nein gesagt hat."""
     usb = [d.serial for d in devices if d.is_usb]
     if saved:
-        return next((s for s in usb if s == saved), None)
-    found = [s for s in usb if s.replace("-", "").startswith(A18_PREFIX) and s not in declined]
-    if len(found) > 1:
-        raise NotReady("Mehrere iPhones dieser Reihe dran. Steck beim ersten Mal nur deins an.")
-    return found[0] if found else None
+        return saved if saved in usb else None
+    return next((s for s in usb if s not in declined), None)
 
 
 async def connect_iphone(confirm, declined):
-    """Verbindet nur mit dem iPhone 16 und fragt beim ersten Mal nach."""
+    """Spricht ein Geraet erst an, wenn man es beim ersten Mal bestaetigt hat."""
     from pymobiledevice3 import exceptions as ex
     from pymobiledevice3.lockdown import create_using_usbmux
     from pymobiledevice3.usbmux import list_devices
@@ -264,20 +257,20 @@ async def connect_iphone(confirm, declined):
     saved = load().get("udid")
     serial = pick_serial(await list_devices(), saved, declined)
     if serial is None:
-        raise NotReady("Warte auf dein iPhone 16: Kabel anstecken")
+        raise NotReady("Warte auf dein iPhone: Kabel anstecken")
     if not saved and not await asyncio.to_thread(confirm, serial):
         declined.add(serial)
-        raise NotReady("Warte auf dein iPhone 16: Kabel anstecken")
+        raise NotReady("Warte auf dein iPhone: Kabel anstecken")
     try:
         lockdown = await create_using_usbmux(serial=serial, connection_type="USB", pair_timeout=60)
     except ex.PasswordRequiredError:
         raise NotReady("iPhone bitte entsperren")
     except (ex.UserDeniedPairingError, ex.PairingDialogResponsePendingError, ex.NotPairedError):
         raise NotReady("Tippe auf dem iPhone auf „Vertrauen“")
-    if lockdown.product_type not in IPHONE16:
+    if not lockdown.product_type.startswith("iPhone"):
         await lockdown.close()
         declined.add(serial)
-        raise NotReady("Das ist kein iPhone 16, ich ignoriere es")
+        raise NotReady("Das ist kein iPhone, ich ignoriere es")
     save(udid=serial)
     return lockdown
 
@@ -400,7 +393,7 @@ class Worker:
         async with self.connecting:
             if self.session is None:
                 self.session = await self.connect(self.confirm, self.declined)
-                self.status("iPhone 16 verbunden")
+                self.status("iPhone verbunden")
             return self.session
 
     async def _drop(self, session):

@@ -17,7 +17,7 @@ import handydrop as core
 
 INK, CARD, LINE = "#11131a", "#1a1d27", "#2b3040"
 TEXT, DIM = "#f3f4f8", "#9ba2b5"
-BLUE, DEEP = "#9aadf6", "#5a72e0"  # Ultramarin wie das iPhone 16
+BLUE, DEEP = "#9aadf6", "#5a72e0"
 GOOD, BAD = "#7fd8a6", "#ff8f8a"
 
 STYLE = f"""
@@ -436,7 +436,7 @@ class Window(QWidget):
         def ask():
             box = QMessageBox(self.top())
             box.setWindowTitle("Neues iPhone")
-            box.setText(f"Ist das dein iPhone 16? (Endung {serial[-4:]})\n\nBei „Nein“ lasse ich es in Ruhe.")
+            box.setText(f"Ist das dein iPhone? (Geräte-ID endet auf {serial[-4:]})\n\nBei „Nein“ lasse ich es in Ruhe.")
             yes = box.addButton("Ja, das ist meins", QMessageBox.YesRole)
             box.addButton("Nein", QMessageBox.NoRole)
             box.exec()

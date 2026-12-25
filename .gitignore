@@ -4,5 +4,3 @@ shots/
 # enthaelt die Geraete-ID des gekoppelten iPhones
 config.json
 ios/build/
-/Handy-Drop.ipa
-Testdateien/

@@ -142,17 +142,15 @@ class Bild(Base):
 
 
 class Geraet(unittest.TestCase):
-    def test_nur_iphone16(self):
-        other = NS(serial="00008120-0000AAAA", is_usb=True)
-        mine = NS(serial="00008140-0000BBBB", is_usb=True)
-        wifi = NS(serial="00008140-0000CCCC", is_usb=False)
-        self.assertIsNone(h.pick_serial([other, wifi], None))
-        self.assertEqual(h.pick_serial([other, mine, wifi], None), mine.serial)
-        self.assertIsNone(h.pick_serial([mine], None, {mine.serial}))
-        self.assertIsNone(h.pick_serial([other], mine.serial))
-        with self.assertRaises(h.NotReady):
-            h.pick_serial([mine, NS(serial="00008140-0000DDDD", is_usb=True)], None)
-
+    def test_nur_das_bestaetigte_iphone(self):
+        a, b = NS(serial="AAAA", is_usb=True), NS(serial="BBBB", is_usb=True)
+        wifi = NS(serial="CCCC", is_usb=False)
+        self.assertIsNone(h.pick_serial([wifi], None))
+        self.assertEqual(h.pick_serial([wifi, a, b], None), "AAAA")
+        self.assertEqual(h.pick_serial([a, b], None, {"AAAA"}), "BBBB")
+        self.assertIsNone(h.pick_serial([a, b], None, {"AAAA", "BBBB"}))
+        self.assertEqual(h.pick_serial([a, b], "BBBB"), "BBBB")
+        self.assertIsNone(h.pick_serial([a], "BBBB"), "gemerktes iPhone fehlt: kein anderes ansprechen")
 
     def test_findet_app_auch_mit_team_kennung(self):
         self.assertEqual(h.find_app({"com.x", "de.handydrop.app"}), "de.handydrop.app")
